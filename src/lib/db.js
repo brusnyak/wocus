@@ -1,7 +1,7 @@
 import { openDB } from 'idb'
 
 const DB_NAME = 'wocus'
-const DB_VERSION = 4
+const DB_VERSION = 5
 
 let dbPromise
 
@@ -74,6 +74,11 @@ export function getDb() {
             store.createIndex('parentId', 'parentId')
           }
         }
+        if (oldVersion < 5 && !db.objectStoreNames.contains('files')) {
+          const store = db.createObjectStore('files', { keyPath: 'id', autoIncrement: true })
+          store.createIndex('noteId', 'noteId')
+          store.createIndex('position', 'position')
+        }
       }
     })
   }
@@ -124,7 +129,65 @@ export async function saveNote(data) {
 
 export async function deleteNote(id) {
   const db = await getDb()
+  await deleteFilesForNote(id)
   await db.delete('notes', id)
+}
+
+function sanitizeFile(data) {
+  return {
+    id: data.id || 0,
+    noteId: data.noteId || null,
+    name: typeof data.name === 'string' ? data.name : 'untitled',
+    type: typeof data.type === 'string' ? data.type : 'application/octet-stream',
+    size: typeof data.size === 'number' ? data.size : 0,
+    blob: data.blob || null,
+    position: typeof data.position === 'number' ? data.position : 0,
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    createdAt: data.createdAt || Date.now(),
+    updatedAt: Date.now()
+  }
+}
+
+export async function createFile(data = {}) {
+  const db = await getDb()
+  const file = sanitizeFile({ ...data, createdAt: Date.now(), updatedAt: Date.now() })
+  delete file.id
+  const id = await db.add('files', file)
+  return { ...file, id }
+}
+
+export async function getFilesForNote(noteId) {
+  const db = await getDb()
+  return db.getAllFromIndex('files', 'noteId', noteId)
+}
+
+export async function getFile(id) {
+  const db = await getDb()
+  return db.get('files', id)
+}
+
+export async function updateFile(data) {
+  const db = await getDb()
+  const file = sanitizeFile(data)
+  await db.put('files', file)
+  return file
+}
+
+export async function deleteFile(id) {
+  const db = await getDb()
+  await db.delete('files', id)
+}
+
+export async function deleteFilesForNote(noteId) {
+  const db = await getDb()
+  const tx = db.transaction('files', 'readwrite')
+  const store = tx.objectStore('files')
+  const index = store.index('noteId')
+  const files = await index.getAll(noteId)
+  for (const f of files) {
+    await store.delete(f.id)
+  }
+  await tx.done
 }
 
 export async function ensureNote() {

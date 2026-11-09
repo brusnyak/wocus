@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { TextSelection } from '@tiptap/pm/state'
-  import { ensureNote, saveNote, getDb, getAllNotes, getNote, createNote, deleteNote } from './lib/db.js'
+  import { ensureNote, saveNote, getDb, getAllNotes, getNote, createNote, deleteNote, createFile } from './lib/db.js'
   import { getSettings } from './lib/settings.svelte.js'
   import { organizeWithAI } from './lib/ai.js'
   import Editor from './lib/Editor.svelte'
@@ -56,6 +56,7 @@ let wordCount = $state(0)
 let uiHidden = $state(false)
 let lastActivity = $state(Date.now())
 let fileInput = $state(null)
+let attachFileInput = $state(null)
 let showTemplateMenu = $state(false)
 let showLoadTemplate = $state(false)
 let templateName = $state('')
@@ -579,14 +580,28 @@ let font = $derived(FONTS[fontIndex])
 
   function cycleFont() { fontIndex = (fontIndex + 1) % FONTS.length }
 
-  function downloadText() {
-    const text = note?.text || ''
-    const blob = new Blob([text], { type: 'text/plain' })
+  async function downloadText() {
+    const TurndownService = (await import('turndown')).default
+    const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
+    const md = turndown.turndown(note?.html || '')
+    const blob = new Blob([md], { type: 'text/markdown' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    const name = (autoTitle(text) || 'wocus-note').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').toLowerCase()
-    a.download = name + '.txt'; a.click()
+    const name = (autoTitle(note?.text || '') || 'wocus-note').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').toLowerCase()
+    a.download = name + '.md'; a.click()
     URL.revokeObjectURL(a.href)
+  }
+
+  async function attachFile(e) {
+    const file = e.target.files?.[0]
+    if (!file || !note || !currentNoteId || !editorApi) return
+    const arrayBuffer = await file.arrayBuffer()
+    const blob = new Blob([arrayBuffer], { type: file.type })
+    const created = await createFile({ noteId: currentNoteId, name: file.name, type: file.type, size: file.size, blob, position: 0 })
+    const editor = editorApi.getEditor()
+    editor.chain().focus().insertContent({ type: 'fileBlock', attrs: { fileId: created.id, name: created.name, type: created.type, size: created.size } }).run()
+    editor.view.focus()
+    e.target.value = ''
   }
 
   function printText() {
@@ -599,18 +614,6 @@ let font = $derived(FONTS[fontIndex])
   function toggleFullscreen() {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen()
     else document.exitFullscreen()
-  }
-
-  async function exportMarkdown() {
-    const TurndownService = (await import('turndown')).default
-    const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
-    const md = turndown.turndown(note?.html || '')
-    const blob = new Blob([md], { type: 'text/markdown' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    const name = (autoTitle(note?.text || '') || 'wocus-note').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').toLowerCase()
-    a.download = name + '.md'; a.click()
-    URL.revokeObjectURL(a.href)
   }
 
   function importMarkdown() {
@@ -811,8 +814,8 @@ let font = $derived(FONTS[fontIndex])
         <button class="icon-btn" onclick={() => kanbanOpen = true} title="Kanban board" data-tip="Kanban board">
           <i class="fa-solid fa-columns"></i>
         </button>
-        <button class="icon-btn" onclick={exportMarkdown} title="Export Markdown" data-tip="Export Markdown">
-          <i class="fa-solid fa-file-export"></i>
+        <button class="icon-btn" onclick={() => attachFileInput?.click()} title="Attach file" data-tip="Attach file">
+          <i class="fa-solid fa-paperclip"></i>
         </button>
         <button class="icon-btn" onclick={importMarkdown} title="Import Markdown" data-tip="Import Markdown">
           <i class="fa-solid fa-file-import"></i>
@@ -843,6 +846,7 @@ let font = $derived(FONTS[fontIndex])
         </button>
       </div>
       <input type="file" accept=".md,.markdown" bind:this={fileInput} onchange={handleFileImport} style="display:none" />
+      <input type="file" bind:this={attachFileInput} onchange={attachFile} style="display:none" />
       {#if showTemplateMenu}
         <div class="template-save-popup">
           <input type="text" bind:value={templateName} placeholder="Template name..." onkeydown={(e) => e.key === 'Enter' && saveTemplate()} />

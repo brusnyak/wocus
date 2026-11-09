@@ -9,6 +9,7 @@
   import { Details, DetailsContent, DetailsSummary } from './toggle.js'
   import SlashCommandExtension from './slash.js'
   import { playKeySound } from './typingSound.js'
+  import { FileNode } from './fileNode.js'
 
   let { onUpdate, onReady } = $props()
 
@@ -34,6 +35,7 @@
         DetailsContent,
         DetailsSummary,
         SlashCommandExtension,
+        FileNode,
       ],
       editorProps: {
         handleDOMEvents: {
