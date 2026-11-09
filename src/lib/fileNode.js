@@ -1,5 +1,4 @@
 import { Node } from '@tiptap/core'
-import { getFile } from './db.js'
 
 export const FileNode = Node.create({
   name: 'fileBlock',
@@ -7,92 +6,123 @@ export const FileNode = Node.create({
   inline: false,
   addAttributes() {
     return {
-      fileId: { default: null },
+      dataUrl: { default: '' },
       name: { default: 'untitled' },
       type: { default: 'application/octet-stream' },
       size: { default: 0 },
     }
   },
   parseHTML() {
-    return [{ tag: 'div[data-file-block]' }]
+    return [
+      {
+        tag: 'img[data-file-block]',
+        getAttrs: (el) => ({
+          dataUrl: el.getAttribute('src'),
+          name: el.getAttribute('alt') || 'untitled',
+          type: 'image',
+          size: 0,
+        }),
+      },
+      {
+        tag: 'a[data-file-block]',
+        getAttrs: (el) => ({
+          dataUrl: el.getAttribute('href'),
+          name: el.getAttribute('download') || el.textContent || 'untitled',
+          type: 'application/octet-stream',
+          size: 0,
+        }),
+      },
+      {
+        tag: 'div[data-file-block]',
+        getAttrs: (el) => {
+          const link = el.querySelector('a[data-file-block]')
+          return link
+            ? {
+                dataUrl: link.getAttribute('href'),
+                name: link.getAttribute('download') || link.textContent || 'untitled',
+                type: 'application/octet-stream',
+                size: 0,
+              }
+            : { dataUrl: '', name: 'untitled', type: 'application/octet-stream', size: 0 }
+        },
+      },
+    ]
   },
   renderHTML({ HTMLAttributes }) {
-    return ['div', { ...HTMLAttributes, 'data-file-block': '' }, 0]
+    const { dataUrl, name, type } = HTMLAttributes
+    const rest = { ...HTMLAttributes }
+    delete rest.dataUrl
+    delete rest.name
+    delete rest.type
+    delete rest.size
+
+    const isImage = type.startsWith('image/')
+    if (isImage) {
+      return [
+        'img',
+        {
+          ...rest,
+          'data-file-block': '',
+          src: dataUrl,
+          alt: name,
+          style: 'max-width:100%;height:auto;display:block;margin:1em 0;',
+        },
+      ]
+    }
+    return [
+      'div',
+      { ...rest, 'data-file-block': '' },
+      [
+        'a',
+        {
+          'data-file-block': '',
+          href: dataUrl,
+          download: name,
+          style: 'color:var(--accent);text-decoration:underline;',
+        },
+        `📎 ${name}`,
+      ],
+    ]
   },
   addNodeView() {
     return {
       dom: ({ node }) => {
+        const { dataUrl, name, type } = node.attrs
+        const isImage = type.startsWith('image/')
+
         const div = document.createElement('div')
         div.setAttribute('data-file-block', '')
         div.style.display = 'flex'
-        div.style.alignItems = 'center'
-        div.style.gap = '8px'
-        div.style.padding = '8px 10px'
+        div.style.flexDirection = 'column'
+        div.style.gap = '6px'
+        div.style.padding = '10px 12px'
         div.style.border = '1px solid var(--border)'
         div.style.borderRadius = '6px'
         div.style.background = 'var(--surface)'
         div.style.margin = '8px 0'
-        div.style.minHeight = '44px'
 
-        const icon = document.createElement('span')
-        icon.textContent = '📎'
-        icon.style.fontSize = '1.2em'
-        icon.style.flexShrink = '0'
+        if (isImage) {
+          const img = document.createElement('img')
+          img.src = dataUrl
+          img.alt = name
+          img.style.maxWidth = '100%'
+          img.style.height = 'auto'
+          img.style.display = 'block'
+          img.style.borderRadius = '4px'
+          div.appendChild(img)
+        }
 
-        const info = document.createElement('div')
-        info.style.display = 'flex'
-        info.style.flexDirection = 'column'
-        info.style.flex = '1'
-        info.style.minWidth = '0'
+        const link = document.createElement('a')
+        link.href = dataUrl
+        link.download = name
+        link.textContent = isImage ? `Open ${name}` : `📎 ${name}`
+        link.style.fontSize = '0.9em'
+        link.style.fontWeight = '600'
+        link.style.color = 'var(--accent)'
+        link.style.textDecoration = 'underline'
+        link.style.display = 'inline-block'
 
-        const name = document.createElement('div')
-        name.textContent = node.attrs.name
-        name.style.fontWeight = '600'
-        name.style.fontSize = '0.9em'
-        name.style.overflow = 'hidden'
-        name.style.textOverflow = 'ellipsis'
-        name.style.whiteSpace = 'nowrap'
-
-        const meta = document.createElement('div')
-        const kb = (node.attrs.size / 1024).toFixed(1)
-        meta.textContent = `${node.attrs.type} • ${kb} KB`
-        meta.style.fontSize = '0.75em'
-        meta.style.color = 'var(--muted)'
-
-        info.appendChild(name)
-        info.appendChild(meta)
-
-        const download = document.createElement('button')
-        download.textContent = 'Download'
-        download.style.padding = '4px 10px'
-        download.style.fontSize = '0.8em'
-        download.style.cursor = 'pointer'
-        download.style.flexShrink = '0'
-        download.style.border = '1px solid var(--border)'
-        download.style.background = 'var(--bg)'
-        download.style.color = 'var(--fg)'
-        download.style.borderRadius = '4px'
-
-        div.appendChild(icon)
-        div.appendChild(info)
-        div.appendChild(download)
-
-        download.addEventListener('click', async () => {
-          if (!node.attrs.fileId) return
-          const file = await getFile(node.attrs.fileId)
-          if (file && file.blob) {
-            const blob = new Blob([file.blob], { type: file.type })
-            const url = URL.createObjectURL(blob)
-            const a = document.createElement('a')
-            a.href = url
-            a.download = file.name
-            document.body.appendChild(a)
-            a.click()
-            document.body.removeChild(a)
-            URL.revokeObjectURL(url)
-          }
-        })
-
+        div.appendChild(link)
         return div
       },
       update: () => false,

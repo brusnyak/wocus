@@ -592,14 +592,48 @@ let font = $derived(FONTS[fontIndex])
     URL.revokeObjectURL(a.href)
   }
 
+  async function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.readAsDataURL(file)
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = reject
+    })
+  }
+
   async function attachFile(e) {
     const file = e.target.files?.[0]
     if (!file || !note || !currentNoteId || !editorApi) return
+
+    const dataUrl = await fileToDataUrl(file)
+
+    // Store blob in IndexedDB for structured file management
     const arrayBuffer = await file.arrayBuffer()
     const blob = new Blob([arrayBuffer], { type: file.type })
-    const created = await createFile({ noteId: currentNoteId, name: file.name, type: file.type, size: file.size, blob, position: 0 })
+    await createFile({
+      noteId: currentNoteId,
+      name: file.name,
+      type: file.type || 'application/octet-stream',
+      size: file.size,
+      blob,
+      position: 0,
+    })
+
+    // Embed file content as a data URL directly inside the note so it travels with the note
     const editor = editorApi.getEditor()
-    editor.chain().focus().insertContent({ type: 'fileBlock', attrs: { fileId: created.id, name: created.name, type: created.type, size: created.size } }).run()
+    editor
+      .chain()
+      .focus()
+      .insertContent({
+        type: 'fileBlock',
+        attrs: {
+          dataUrl,
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: file.size,
+        },
+      })
+      .run()
     editor.view.focus()
     e.target.value = ''
   }
