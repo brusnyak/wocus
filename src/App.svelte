@@ -820,7 +820,7 @@ let font = $derived(FONTS[fontIndex])
 
 <section class="main-content"><article class="editor-wrap">
         <div class:editor-hidden={markdownView}>
-          <Editor onUpdate={handleUpdate} onReady={handleReady} />
+          <Editor onUpdate={handleUpdate} onReady={handleReady} noteId={currentNoteId} createFileFn={createFile} />
         </div>
         {#if markdownView}
           <div class="markdown-preview">{@html markdownSource}</div>
