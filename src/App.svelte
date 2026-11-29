@@ -15,6 +15,7 @@
   import Backlinks from './lib/Backlinks.svelte'
   import NoteSidebar from './lib/NoteSidebar.svelte'
   import { detectSensitiveData, transcribeAudio } from './lib/ai.js'
+  import { insertFile } from './lib/upload.js'
 
   let s = getSettings()
   let settingsOpen = $state(false)
@@ -602,38 +603,17 @@ let font = $derived(FONTS[fontIndex])
   }
 
   async function attachFile(e) {
-    const file = e.target.files?.[0]
-    if (!file || !note || !currentNoteId || !editorApi) return
+    const files = Array.from(e.target.files || [])
+    if (!files.length || !note || !currentNoteId || !editorApi) { e.target.value = ''; return }
 
-    const dataUrl = await fileToDataUrl(file)
-
-    // Store blob in IndexedDB for structured file management
-    const arrayBuffer = await file.arrayBuffer()
-    const blob = new Blob([arrayBuffer], { type: file.type })
-    await createFile({
-      noteId: currentNoteId,
-      name: file.name,
-      type: file.type || 'application/octet-stream',
-      size: file.size,
-      blob,
-      position: 0,
-    })
-
-    // Embed file content as a data URL directly inside the note so it travels with the note
     const editor = editorApi.getEditor()
-    editor
-      .chain()
-      .focus()
-      .insertContent({
-        type: 'fileBlock',
-        attrs: {
-          dataUrl,
-          name: file.name,
-          type: file.type || 'application/octet-stream',
-          size: file.size,
-        },
-      })
-      .run()
+    for (const file of files) {
+      try {
+        await insertFile(editor, file, { noteId: currentNoteId, createFile })
+      } catch (err) {
+        error = err.message || 'Upload failed'
+      }
+    }
     editor.view.focus()
     e.target.value = ''
   }
@@ -658,8 +638,7 @@ let font = $derived(FONTS[fontIndex])
     const file = e.target.files?.[0]
     if (!file) return
     const text = await file.text()
-    const { marked } = await import('marked')
-    const html = await marked.parse(text)
+    const html = await markdownToHtml(text)
     if (editorApi) {
       editorApi.setContent(html)
       const div = document.createElement('div')
@@ -667,6 +646,7 @@ let font = $derived(FONTS[fontIndex])
       const plainText = div.textContent || ''
       note.text = plainText
       note.html = html
+      note.content = JSON.stringify(editorApi.getJSON())
       updateCounts(plainText)
       queueSave()
     }
