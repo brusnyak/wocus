@@ -92,6 +92,7 @@ export async function insertFile(editor, file, { noteId, createFile } = {}) {
 
 /** Handle paste/drop events: extract image/file items and insert them. */
 export async function handleFilesTransfer(event, editor, opts) {
+  const dt = event.dataTransfer || event.clipboardData
   if (!dt) return false
   const files = []
   if (dt.files && dt.files.length) {
