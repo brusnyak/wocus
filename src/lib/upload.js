@@ -91,7 +91,7 @@ export async function insertFile(editor, file, { noteId, createFile } = {}) {
 }
 
 /** Handle paste/drop events: extract image/file items and insert them. */
-export async function handleFilesTransfer(event, editor, opts) {
+export function handleFilesTransfer(event, editor, opts) {
   const dt = event.dataTransfer || event.clipboardData
   if (!dt) return false
   const files = []
@@ -111,12 +111,11 @@ export async function handleFilesTransfer(event, editor, opts) {
   if (files.length === 0 || !hasNonText) return false
 
   event.preventDefault()
+  // Insert files sequentially (async, but we return true immediately to signal we handled it)
   for (const f of files) {
-    try {
-      await insertFile(editor, f, opts)
-    } catch (e) {
+    insertFile(editor, f, opts).catch(e => {
       window.dispatchEvent(new CustomEvent('wocus-upload-error', { detail: { message: e.message } }))
-    }
+    })
   }
   return true
 }
