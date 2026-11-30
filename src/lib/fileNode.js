@@ -1,15 +1,76 @@
 import { Node } from '@tiptap/core'
+import { getFile, deleteFile } from './db.js'
+import { formatFileSize } from './upload.js'
+
+// CSS for the file-card node view (injected once).
+const STYLE_ID = 'wocus-file-node-styles'
+function ensureStyles() {
+  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return
+  const css = `
+.wocus-file-card{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:8px 0;
+  border:1px solid var(--border);border-radius:8px;background:var(--surface);max-width:560px}
+.wocus-file-card .wfc-icon{font-size:22px;line-height:1;flex:none}
+.wocus-file-card .wfc-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.wocus-file-card .wfc-name{font-weight:600;font-size:0.9em;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wocus-file-card .wfc-sub{font-size:0.75em;color:var(--muted)}
+.wocus-file-card .wfc-actions{display:flex;gap:6px;flex:none}
+.wocus-file-card button{border:1px solid var(--border);background:transparent;color:var(--accent);
+  border-radius:5px;padding:4px 10px;font-size:0.8em;cursor:pointer}
+.wocus-file-card button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.wocus-file-imgwrap{margin:8px 0;max-width:100%}
+.wocus-file-imgwrap > img{max-width:100%;height:auto;display:block;border-radius:6px;border:1px solid var(--border)}
+.wocus-file-imgwrap .wocus-file-card{margin-top:4px}
+`
+  const tag = document.createElement('style')
+  tag.id = STYLE_ID
+  tag.textContent = css
+  document.head.appendChild(tag)
+}
+
+function iconFor(type, name) {
+  const t = (type || '').toLowerCase()
+  const n = (name || '').toLowerCase()
+  if (t.startsWith('image/')) return '🖼️'
+  if (t === 'application/pdf') return '📕'
+  if (t.includes('zip') || t.includes('compressed') || /\.(zip|rar|7z|tar|gz)$/.test(n)) return '🗜️'
+  if (t.startsWith('audio/')) return '🎵'
+  if (t.startsWith('video/')) return '🎬'
+  if (t.startsWith('text/') || /\.(txt|md|csv|log)$/.test(n)) return '📃'
+  if (t.includes('sheet') || t.includes('excel') || /\.(xlsx?|ods)$/.test(n)) return '📊'
+  if (t.includes('document') || t.includes('word') || /\.(docx?|odt|rtf|pptx?)$/.test(n)) return '📘'
+  if (/\.(js|ts|json|html|css|py|java|c|cpp|go|rs|sh|yml|yaml)$/.test(n)) return '💻'
+  return '📎'
+}
+
+function triggerDownload(url, name) {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name || 'download'
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+async function resolveBlobUrl(fileId) {
+  const rec = await getFile(fileId)
+  if (!rec || !rec.blob) throw new Error('File not found in storage')
+  return URL.createObjectURL(rec.blob)
+}
 
 export const FileNode = Node.create({
   name: 'fileBlock',
   group: 'block',
   inline: false,
+  selectable: true,
   addAttributes() {
     return {
       dataUrl: { default: '' },
       name: { default: 'untitled' },
       type: { default: 'application/octet-stream' },
       size: { default: 0 },
+      fileId: { default: null },
+      isImage: { default: false },
     }
   },
   parseHTML() {
@@ -17,116 +78,214 @@ export const FileNode = Node.create({
       {
         tag: 'img[data-file-block]',
         getAttrs: (el) => ({
-          dataUrl: el.getAttribute('src'),
+          dataUrl: el.getAttribute('src') || '',
           name: el.getAttribute('alt') || 'untitled',
-          type: 'image',
-          size: 0,
-        }),
-      },
-      {
-        tag: 'a[data-file-block]',
-        getAttrs: (el) => ({
-          dataUrl: el.getAttribute('href'),
-          name: el.getAttribute('download') || el.textContent || 'untitled',
-          type: 'application/octet-stream',
+          type: 'image/png',
+          isImage: true,
           size: 0,
         }),
       },
       {
         tag: 'div[data-file-block]',
         getAttrs: (el) => {
+          const img = el.querySelector('img[data-file-block]')
           const link = el.querySelector('a[data-file-block]')
-          return link
-            ? {
-                dataUrl: link.getAttribute('href'),
-                name: link.getAttribute('download') || link.textContent || 'untitled',
-                type: 'application/octet-stream',
-                size: 0,
-              }
-            : { dataUrl: '', name: 'untitled', type: 'application/octet-stream', size: 0 }
+          if (img) {
+            return {
+              dataUrl: img.getAttribute('src') || '',
+              name: img.getAttribute('alt') || 'untitled',
+              type: 'image/png',
+              isImage: true,
+              size: parseInt(img.getAttribute('data-size') || '0', 10) || 0,
+              fileId: parseInt(img.getAttribute('data-file-id') || '0', 10) || null,
+            }
+          }
+          if (link) {
+            return {
+              dataUrl: link.getAttribute('href') === '#' ? '' : (link.getAttribute('href') || ''),
+              name: link.getAttribute('data-name') || link.getAttribute('download') ||
+                (link.textContent || '').trim().replace(/^📎\s*/, '') || 'untitled',
+              type: link.getAttribute('data-type') || 'application/octet-stream',
+              size: parseInt(link.getAttribute('data-size') || '0', 10) || 0,
+              fileId: parseInt(link.getAttribute('data-file-id') || '0', 10) || null,
+              isImage: link.getAttribute('data-image') === 'true',
+            }
+          }
+          return {}
         },
+      },
+      {
+        tag: 'a[data-file-block]',
+        getAttrs: (el) => ({
+          dataUrl: el.getAttribute('href') === '#' ? '' : (el.getAttribute('href') || ''),
+          name: el.getAttribute('data-name') || el.getAttribute('download') ||
+            (el.textContent || '').trim().replace(/^📎\s*/, '') || 'untitled',
+          type: el.getAttribute('data-type') || 'application/octet-stream',
+          size: parseInt(el.getAttribute('data-size') || '0', 10) || 0,
+          fileId: parseInt(el.getAttribute('data-file-id') || '0', 10) || null,
+          isImage: el.getAttribute('data-image') === 'true',
+        }),
       },
     ]
   },
   renderHTML({ HTMLAttributes }) {
-    const { dataUrl, name, type } = HTMLAttributes
-    const rest = { ...HTMLAttributes }
-    delete rest.dataUrl
-    delete rest.name
-    delete rest.type
-    delete rest.size
-
-    const isImage = type.startsWith('image/')
-    if (isImage) {
-      return [
-        'img',
-        {
-          ...rest,
-          'data-file-block': '',
-          src: dataUrl,
-          alt: name,
-          style: 'max-width:100%;height:auto;display:block;margin:1em 0;',
-        },
+    const { dataUrl, name, type, size, fileId, isImage } = HTMLAttributes
+    const attrs = {
+      'data-file-block': '',
+      'data-name': name,
+      'data-type': type,
+      'data-size': String(size || 0),
+    }
+    if (fileId) attrs['data-file-id'] = String(fileId)
+    if (isImage && dataUrl) {
+      return ['div', { 'data-file-block': '' },
+        ['img', { ...attrs, src: dataUrl, alt: name, style: 'max-width:100%;height:auto;display:block;' }],
       ]
     }
-    return [
-      'div',
-      { ...rest, 'data-file-block': '' },
-      [
-        'a',
-        {
-          'data-file-block': '',
-          href: dataUrl,
-          download: name,
-          style: 'color:var(--accent);text-decoration:underline;',
-        },
-        `📎 ${name}`,
-      ],
+    return ['div', { 'data-file-block': '' },
+      ['a', { ...attrs, href: dataUrl || '#', download: name, 'data-image': isImage ? 'true' : 'false' }, `📎 ${name}`],
     ]
   },
   addNodeView() {
-    return {
-      dom: ({ node }) => {
-        const { dataUrl, name, type } = node.attrs
-        const isImage = type.startsWith('image/')
+    ensureStyles()
+    return ({ node, editor, getPos }) => {
+      let currentUrl = node.attrs.dataUrl || ''
+      let objectUrl = null
 
-        const div = document.createElement('div')
-        div.setAttribute('data-file-block', '')
-        div.style.display = 'flex'
-        div.style.flexDirection = 'column'
-        div.style.gap = '6px'
-        div.style.padding = '10px 12px'
-        div.style.border = '1px solid var(--border)'
-        div.style.borderRadius = '6px'
-        div.style.background = 'var(--surface)'
-        div.style.margin = '8px 0'
+      const build = () => {
+        const { name, type, size, fileId, isImage } = node.attrs
+        const wrap = document.createElement('div')
+        wrap.setAttribute('data-file-block', '')
+        wrap.className = isImage ? 'wocus-file-imgwrap' : ''
 
-        if (isImage) {
+        if (isImage && currentUrl) {
           const img = document.createElement('img')
-          img.src = dataUrl
+          img.src = currentUrl
           img.alt = name
-          img.style.maxWidth = '100%'
-          img.style.height = 'auto'
-          img.style.display = 'block'
-          img.style.borderRadius = '4px'
-          div.appendChild(img)
+          wrap.appendChild(img)
         }
 
-        const link = document.createElement('a')
-        link.href = dataUrl
-        link.download = name
-        link.textContent = isImage ? `Open ${name}` : `📎 ${name}`
-        link.style.fontSize = '0.9em'
-        link.style.fontWeight = '600'
-        link.style.color = 'var(--accent)'
-        link.style.textDecoration = 'underline'
-        link.style.display = 'inline-block'
+        const card = document.createElement('div')
+        card.className = 'wocus-file-card'
 
-        div.appendChild(link)
-        return div
-      },
-      update: () => false,
-      destroy: () => {},
+        const icon = document.createElement('span')
+        icon.className = 'wfc-icon'
+        icon.textContent = iconFor(type, name)
+        card.appendChild(icon)
+
+        const meta = document.createElement('div')
+        meta.className = 'wfc-meta'
+        const nm = document.createElement('span')
+        nm.className = 'wfc-name'
+        nm.textContent = name
+        const sub = document.createElement('span')
+        sub.className = 'wfc-sub'
+        const parts = []
+        if (size) parts.push(formatFileSize(size))
+        const ext = (name.split('.').pop() || '').toUpperCase()
+        if (ext && ext.length <= 5) parts.push(ext)
+        if (!currentUrl && fileId) parts.push('stored locally — click Load')
+        sub.textContent = parts.join(' · ')
+        meta.appendChild(nm)
+        meta.appendChild(sub)
+        card.appendChild(meta)
+
+        const actions = document.createElement('div')
+        actions.className = 'wfc-actions'
+
+        if (!currentUrl && fileId) {
+          const loadBtn = document.createElement('button')
+          loadBtn.type = 'button'
+          loadBtn.textContent = 'Load'
+          loadBtn.onclick = async () => {
+            loadBtn.disabled = true
+            try {
+              const blobUrl = await resolveBlobUrl(fileId)
+              objectUrl = blobUrl
+              currentUrl = blobUrl
+              // Do NOT persist blob: URL to document — only data URLs are portable
+              replace()
+            } catch (e) {
+              loadBtn.disabled = false
+              sub.textContent = 'File missing from storage'
+            }
+          }
+        } else if (currentUrl) {
+          const openBtn = document.createElement('button')
+          openBtn.type = 'button'
+          openBtn.textContent = isImage ? 'Open' : 'Download'
+          openBtn.onclick = async () => {
+            let url = currentUrl
+            if (!url.startsWith('data:') && fileId) {
+              try { url = await resolveBlobUrl(fileId) } catch {}
+            }
+            if (isImage) window.open(url, '_blank', 'noopener')
+            else triggerDownload(url, name)
+          }
+          actions.appendChild(openBtn)
+        }
+
+        const removeBtn = document.createElement('button')
+        removeBtn.type = 'button'
+        removeBtn.textContent = '✕'
+        removeBtn.title = 'Remove attachment'
+        removeBtn.onclick = () => {
+          const pos = typeof getPos === 'function' ? getPos() : null
+          if (pos !== null && pos >= 0) {
+            const n = editor.state.doc.nodeAt(pos)
+            if (n) {
+              // Delete file from IndexedDB if it has a fileId
+              if (fileId) {
+                deleteFile(fileId).catch(e => {
+                  window.dispatchEvent(new CustomEvent('wocus-upload-error', {
+                    detail: { message: `Failed to delete file from storage: ${e.message}` }
+                  }))
+                })
+              }
+              editor.view.dispatch(editor.state.tr.delete(pos, pos + n.nodeSize))
+            }
+          }
+        }
+        actions.appendChild(removeBtn)
+
+        card.appendChild(actions)
+        wrap.appendChild(card)
+        return wrap
+      }
+
+      let dom = build()
+      const replace = () => {
+        const next = build()
+        if (dom.parentNode) dom.parentNode.replaceChild(next, dom)
+        dom = next
+      }
+
+      return {
+        dom,
+        update: (updatedNode) => {
+          if (updatedNode.type.name !== 'fileBlock') return false
+          node = updatedNode
+          if ((updatedNode.attrs.dataUrl || '') !== currentUrl && updatedNode.attrs.dataUrl) {
+            // Revoke old object URL if we're replacing a blob: URL
+            if (objectUrl && currentUrl && currentUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(objectUrl)
+              objectUrl = null
+            }
+            currentUrl = updatedNode.attrs.dataUrl
+            // Track new object URL if it's a blob:
+            if (currentUrl.startsWith('blob:')) {
+              objectUrl = currentUrl
+            }
+          }
+          replace()
+          return true
+        },
+        selectNode: () => { dom.style.outline = '2px solid var(--accent)' },
+        deselectNode: () => { dom.style.outline = '' },
+        destroy: () => {
+          if (objectUrl) URL.revokeObjectURL(objectUrl)
+        },
+      }
     }
-  }
+  },
 })

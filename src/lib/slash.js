@@ -11,6 +11,9 @@ const blocks = [
   { id: 'bullet', label: 'Bullet List', icon: '•' },
   { id: 'number', label: 'Numbered List', icon: '1.' },
   { id: 'calendar', label: 'Calendar / Date', icon: '📅' },
+  { id: 'table', label: 'Table', icon: '▦' },
+  { id: 'image', label: 'Image (upload)', icon: '🖼️' },
+  { id: 'file', label: 'File (upload)', icon: '📎' },
   { id: 'divider', label: 'Divider', icon: '—' },
   { id: 'code', label: 'Code Block', icon: '<>' },
 ]
@@ -46,6 +49,21 @@ function exec(id, editor) {
       break
     case 'divider': editor.commands.setHorizontalRule(); break
     case 'code': editor.commands.toggleCodeBlock(); break
+    case 'table':
+      if (editor.can().insertTable?.({ rows: 3, cols: 3, withHeaderRow: true })) {
+        editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+      } else {
+        editor.chain().focus().insertContent(
+          '<table><tbody><tr><th>Column</th><th>Column</th></tr><tr><td><p></p></td><td><p></p></td></tr></tbody></table>'
+        ).run()
+      }
+      break
+    case 'image':
+      document.dispatchEvent(new CustomEvent('wocus-pick-file', { detail: { accept: 'image/*' } }))
+      hideMenu(); return
+    case 'file':
+      document.dispatchEvent(new CustomEvent('wocus-pick-file', { detail: { accept: '*/*' } }))
+      hideMenu(); return
   }
   hideMenu()
 }

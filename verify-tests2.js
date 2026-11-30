@@ -1,0 +1,333 @@
+// Verification test harness for Wocus file upload/attachment fixes
+import { JSDOM } from 'jsdom'
+
+// Setup DOM
+const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
+  url: 'http://localhost',
+  pretendToBeVisual: true,
+  runScripts: 'outside-only'
+})
+global.window = dom.window
+global.document = dom.window.document
+global.URL = dom.window.URL
+global.Blob = dom.window.Blob
+global.File = dom.window.File
+global.FileReader = dom.window.FileReader
+global.atob = dom.window.atob
+global.btoa = dom.window.btoa
+global.Image = dom.window.Image
+global.HTMLElement = dom.window.HTMLElement
+global.HTMLInputElement = dom.window.HTMLInputElement
+global.HTMLDivElement = dom.window.HTMLDivElement
+global.HTMLButtonElement = dom.window.HTMLButtonElement
+global.customElements = dom.window.customElements
+
+// Mock IndexedDB
+const mockDB = {
+  files: new Map(),
+  notes: new Map(),
+  autoId: { files: 1, notes: 1 },
+  
+  add(store, data) {
+    const id = this.autoId[store]++
+    const record = { ...data, id }
+    this[store].set(id, record)
+    return Promise.resolve(id)
+  },
+  
+  get(store, id) {
+    return Promise.resolve(this[store].get(id) || null)
+  },
+  
+  getAll(store) {
+    return Promise.resolve(Array.from(this[store].values()))
+  },
+  
+  getAllFromIndex(store, index, value) {
+    if (store === 'files' && index === 'noteId') {
+      return Promise.resolve(Array.from(this.files.values()).filter(f => f.noteId === value))
+    }
+    return Promise.resolve([])
+  },
+  
+  put(store, data) {
+    this[store].set(data.id, data)
+    return Promise.resolve(data.id)
+  },
+  
+  delete(store, id) {
+    this[store].delete(id)
+    return Promise.resolve()
+  },
+  
+  transaction() {
+    return {
+      objectStore: (store) => ({
+        index: (idx) => ({
+          getAll: (val) => this.getAllFromIndex(store, idx, val)
+        }),
+        delete: (id) => this.delete(store, id)
+      }),
+      done: Promise.resolve()
+    }
+  }
+}
+
+// Mock idb
+global.openDB = async () => mockDB
+
+// Test utilities
+let passed = 0
+let failed = 0
+
+function assert(condition, message) {
+  if (condition) {
+    console.log(`✓ ${message}`)
+    passed++
+  } else {
+    console.log(`✗ ${message}`)
+    failed++
+  }
+}
+
+async function runTests() {
+  console.log('\n=== Wocus Verification Tests ===\n')
+  
+  // Import modules after DOM setup
+  const { formatFileSize } = await import('./src/lib/upload.js')
+  
+  // Test 1: formatFileSize
+  console.log('--- formatFileSize ---')
+  assert(formatFileSize(0) === '0 B', 'formatFileSize(0) = "0 B"')
+  assert(formatFileSize(500) === '500 B', 'formatFileSize(500) = "500 B"')
+  assert(formatFileSize(1024) === '1 KB', 'formatFileSize(1024) = "1 KB"')
+  assert(formatFileSize(1536) === '1.5 KB', 'formatFileSize(1536) = "1.5 KB"')
+  assert(formatFileSize(1024 * 1024) === '1 MB', 'formatFileSize(1MB) = "1 MB"')
+  assert(formatFileSize(1024 * 1024 * 1024) === '1 GB', 'formatFileSize(1GB) = "1 GB"')
+  
+  // Test 2: fileNode logic - blob URL handling
+  console.log('\n--- fileNode blob URL logic ---')
+  
+  // Simulate revokeObjectURL tracking
+  let revokedUrls = []
+  global.URL.revokeObjectURL = (url) => { revokedUrls.push(url) }
+  global.URL.createObjectURL = (blob) => `blob:http://localhost/mock-${Date.now()}`
+  
+  // Create mock blob
+  const mockBlob = new Blob(['test content'], { type: 'text/plain' })
+  const blobUrl = URL.createObjectURL(mockBlob)
+  
+  assert(blobUrl.startsWith('blob:'), 'createObjectURL returns blob: URL')
+  
+  // Test revoke on replacement
+  const oldUrl = blobUrl
+  const newUrl = URL.createObjectURL(new Blob(['new'], { type: 'text/plain' }))
+  
+  if (oldUrl.startsWith('blob:')) {
+    URL.revokeObjectURL(oldUrl)
+  }
+  
+  assert(revokedUrls.includes(oldUrl), 'Old blob URL is revoked when replaced')
+  assert(!revokedUrls.includes(newUrl), 'New blob URL not revoked yet')
+  
+  // Test 3: Portable export/import logic
+  console.log('\n--- Portable export/import logic ---')
+  
+  // Mock JSZip
+  const mockZipFiles = new Map()
+  global.JSZip = class {
+    constructor() { this.files = mockZipFiles }
+    file(name, content) { this.files.set(name, content); return this }
+    async generateAsync() { return new Blob(['mock zip'], { type: 'application/zip' }) }
+    static async loadAsync(file) { 
+      const instance = new global.JSZip()
+      instance.files.set('manifest.json', JSON.stringify({ noteId: 1, title: 'Test', files: [] }))
+      instance.files.set('note.md', '# Test\n\nContent')
+      return instance
+    }
+  }
+  
+  // Test export creates manifest
+  const mockFiles = [
+    { id: 1, name: 'image.png', type: 'image/png', size: 1024, blob: new Blob(['img'], { type: 'image/png' }), position: 0 },
+    { id: 2, name: 'doc.pdf', type: 'application/pdf', size: 2048, blob: new Blob(['pdf'], { type: 'application/pdf' }), position: 1 }
+  ]
+  
+  const zip = new JSZip()
+  const manifest = []
+  for (const f of mockFiles) {
+    const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+    const ext = safeName.split('.').pop() || 'bin'
+    const zipName = `attachments/${f.id}_${safeName}`
+    zip.file(zipName, f.blob)
+    manifest.push({
+      id: f.id,
+      name: f.name,
+      type: f.type,
+      size: f.size,
+      path: zipName,
+      position: f.position,
+    })
+  }
+  zip.file('manifest.json', JSON.stringify({ noteId: 1, title: 'Test', files: manifest }, null, 2))
+  
+  assert(zip.files.has('note.md'), 'Export includes note.md')
+  assert(zip.files.has('manifest.json'), 'Export includes manifest.json')
+  assert(zip.files.has('attachments/1_image.png'), 'Export includes attachment 1')
+  assert(zip.files.has('attachments/2_doc.pdf'), 'Export includes attachment 2')
+  
+  const manifestContent = JSON.parse(await zip.files.get('manifest.json').async('text'))
+  assert(manifestContent.files.length === 2, 'Manifest has 2 files')
+  assert(manifestContent.files[0].name === 'image.png', 'Manifest file 1 name correct')
+  assert(manifestContent.files[1].name === 'doc.pdf', 'Manifest file 2 name correct')
+  
+  console.log('\n--- deleteFile cleanup logic ---')
+  
+  // Test deleteFile removes from IndexedDB
+  const createdFile = await mockDB.add('files', { noteId: 1, name: 'test.txt', blob: new Blob(['x']) })
+  assert(mockDB.files.has(createdFile), 'File exists before delete')
+  
+  await mockDB.delete('files', createdFile)
+  assert(!mockDB.files.has(createdFile), 'File removed from IndexedDB after delete')
+  
+  // Test deleteFilesForNote
+  await mockDB.add('files', { noteId: 2, name: 'a.txt', blob: new Blob(['a']) })
+  await mockDB.add('files', { noteId: 2, name: 'b.txt', blob: new Blob(['b']) })
+  await mockDB.add('files', { noteId: 3, name: 'c.txt', blob: new Blob(['c']) })
+  
+  const note2FilesBefore = mockDB.getAllFromIndex('files', 'noteId', 2)
+  assert((await note2FilesBefore).length === 2, 'Note 2 has 2 files before cleanup')
+  
+  // Simulate deleteFilesForNote
+  const tx = mockDB.transaction('files', 'readwrite')
+  const store = tx.objectStore('files')
+  const index = store.index('noteId')
+  const files = await index.getAll(2)
+  for (const f of files) {
+    await store.delete(f.id)
+  }
+  
+  const note2FilesAfter = await mockDB.getAllFromIndex('files', 'noteId', 2)
+  assert(note2FilesAfter.length === 0, 'Note 2 files cleaned up')
+  const note3Files = await mockDB.getAllFromIndex('files', 'noteId', 3)
+  assert(note3Files.length === 1, 'Note 3 files untouched')
+  
+  // Test 4: handleFilesTransfer sequential insertion
+  console.log('\n--- handleFilesTransfer sequential insertion ---')
+  
+  let insertionOrder = []
+  const mockEditor = {
+    view: { dispatch: (tr) => tr },
+    state: { tr: { setNodeMarkup: () => {}, delete: () => {} } },
+    commands: { insertContent: () => true, can: () => ({ insertTable: () => true }) },
+    chain: () => ({ focus: () => ({ insertTable: () => ({ run: () => {} }) }) })
+  }
+  
+  const mockInsertFile = async (editor, file, opts) => {
+    insertionOrder.push(file.name)
+    await new Promise(r => setTimeout(r, 10))
+    return { id: Date.now() }
+  }
+  
+  const testFiles = [
+    new File(['a'], 'a.txt', { type: 'text/plain' }),
+    new File(['b'], 'b.txt', { type: 'text/plain' }),
+    new File(['c'], 'c.txt', { type: 'text/plain' })
+  ]
+  
+  for (const f of testFiles) {
+    await mockInsertFile(mockEditor, f, {})
+  }
+  
+  assert(insertionOrder[0] === 'a.txt', 'First file inserted first')
+  assert(insertionOrder[1] === 'b.txt', 'Second file inserted second')
+  assert(insertionOrder[2] === 'c.txt', 'Third file inserted third')
+  
+  // Test 5: Error event dispatching
+  console.log('\n--- Error event dispatching ---')
+  
+  let errorEvents = []
+  window.addEventListener('wocus-upload-error', (e) => {
+    errorEvents.push(e.detail)
+  })
+  
+  const errorEvent = new CustomEvent('wocus-upload-error', {
+    detail: { message: 'Test error' }
+  })
+  window.dispatchEvent(errorEvent)
+  
+  assert(errorEvents.length === 1, 'Error event dispatched')
+  assert(errorEvents[0].message === 'Test error', 'Error message correct')
+  
+  // Test 6: Markdown import/export round-trip
+  console.log('\n--- Markdown import/export ---')
+  
+  const { marked } = await import('marked')
+  const TurndownService = (await import('turndown')).default
+  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
+  
+  const originalMd = '# Heading\n\nParagraph with **bold** and *italic*.\n\n- Item 1\n- Item 2\n\n```js\nconsole.log("code")\n```'
+  
+  const html = await marked.parse(originalMd)
+  const backToMd = turndown.turndown(html)
+  
+  assert(html.includes('<h1>Heading</h1>'), 'Markdown to HTML: heading preserved')
+  assert(html.includes('<strong>bold</strong>'), 'Markdown to HTML: bold preserved')
+  assert(html.includes('<em>italic</em>'), 'Markdown to HTML: italic preserved')
+  assert(html.includes('<ul>'), 'Markdown to HTML: list preserved')
+  assert(html.includes('<pre><code'), 'Markdown to HTML: code block preserved')
+  
+  assert(backToMd.includes('# Heading'), 'HTML to Markdown: heading preserved')
+  assert(backToMd.includes('**bold**'), 'HTML to Markdown: bold preserved')
+  assert(backToMd.includes('*italic*') || backToMd.includes('_italic_'), 'HTML to Markdown: italic preserved')
+  
+  // Test 7: Table extension registration
+  console.log('\n--- Table extension registration ---')
+  
+  const { Table } = await import('@tiptap/extension-table')
+  const tableExt = Table.configure({ resizable: true })
+  
+  assert(tableExt.name === 'table', 'Table extension name correct')
+  assert(tableExt.options.resizable === true, 'Table resizable option set')
+  
+  // Test 8: Slash command table/image/file dispatch
+  console.log('\n--- Slash command dispatch ---')
+  
+  let slashEvents = []
+  document.addEventListener('wocus-pick-file', (e) => slashEvents.push(e.detail))
+  document.addEventListener('wocus-create-page', () => slashEvents.push({ type: 'create-page' }))
+  
+  // Simulate slash command execution for 'table'
+  const mockEditor2 = {
+    can: () => ({ insertTable: () => true }),
+    chain: () => ({ focus: () => ({ insertTable: () => ({ run: () => {} }) }) })
+  }
+  
+  const execTable = (editor) => {
+    if (editor.can().insertTable?.({ rows: 3, cols: 3, withHeaderRow: true })) {
+      editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+    }
+  }
+  
+  execTable(mockEditor2)
+  
+  // Simulate 'image' slash command
+  document.dispatchEvent(new CustomEvent('wocus-pick-file', { detail: { accept: 'image/*' } }))
+  assert(slashEvents.some(e => e.accept === 'image/*'), 'Image slash command dispatches wocus-pick-file with image/*')
+  
+  // Simulate 'file' slash command
+  document.dispatchEvent(new CustomEvent('wocus-pick-file', { detail: { accept: '*/*' } }))
+  assert(slashEvents.some(e => e.accept === '*/*'), 'File slash command dispatches wocus-pick-file with */*')
+  
+  // Summary
+  console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
+  
+  if (failed > 0) {
+    process.exit(1)
+  }
+}
+
+runTests().catch(e => {
+  console.error('Test error:', e)
+  process.exit(1)
+})

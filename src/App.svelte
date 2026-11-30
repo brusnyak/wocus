@@ -15,6 +15,7 @@
   import Backlinks from './lib/Backlinks.svelte'
   import NoteSidebar from './lib/NoteSidebar.svelte'
   import { detectSensitiveData, transcribeAudio } from './lib/ai.js'
+  import { insertFile } from './lib/upload.js'
 
   let s = getSettings()
   let settingsOpen = $state(false)
@@ -57,8 +58,8 @@ let uiHidden = $state(false)
 let lastActivity = $state(Date.now())
 let fileInput = $state(null)
 let attachFileInput = $state(null)
+let portableInput = $state(null)
 let showTemplateMenu = $state(false)
-let showLoadTemplate = $state(false)
 let templateName = $state('')
 let templates = $state([])
 let markdownView = $state(false)
@@ -592,6 +593,44 @@ let font = $derived(FONTS[fontIndex])
     URL.revokeObjectURL(a.href)
   }
 
+  async function exportPortable() {
+    if (!note || !currentNoteId) return
+    const JSZip = (await import('jszip')).default
+    const zip = new JSZip()
+    const TurndownService = (await import('turndown')).default
+    const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
+    const md = turndown.turndown(note?.html || '')
+    zip.file('note.md', md)
+
+    const { getFilesForNote } = await import('./lib/db.js')
+    const files = await getFilesForNote(currentNoteId)
+    const manifest = []
+    for (const f of files) {
+      if (f.blob) {
+        const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+        const ext = safeName.split('.').pop() || 'bin'
+        const zipName = `attachments/${f.id}_${safeName}`
+        zip.file(zipName, f.blob)
+        manifest.push({
+          id: f.id,
+          name: f.name,
+          type: f.type,
+          size: f.size,
+          path: zipName,
+          position: f.position,
+        })
+      }
+    }
+    zip.file('manifest.json', JSON.stringify({ noteId: currentNoteId, title: note.title, files: manifest }, null, 2))
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    const name = (autoTitle(note?.text || '') || 'wocus-note').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '-').toLowerCase()
+    a.download = name + '.wocus.zip'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+
   async function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
@@ -602,38 +641,17 @@ let font = $derived(FONTS[fontIndex])
   }
 
   async function attachFile(e) {
-    const file = e.target.files?.[0]
-    if (!file || !note || !currentNoteId || !editorApi) return
+    const files = Array.from(e.target.files || [])
+    if (!files.length || !note || !currentNoteId || !editorApi) { e.target.value = ''; return }
 
-    const dataUrl = await fileToDataUrl(file)
-
-    // Store blob in IndexedDB for structured file management
-    const arrayBuffer = await file.arrayBuffer()
-    const blob = new Blob([arrayBuffer], { type: file.type })
-    await createFile({
-      noteId: currentNoteId,
-      name: file.name,
-      type: file.type || 'application/octet-stream',
-      size: file.size,
-      blob,
-      position: 0,
-    })
-
-    // Embed file content as a data URL directly inside the note so it travels with the note
     const editor = editorApi.getEditor()
-    editor
-      .chain()
-      .focus()
-      .insertContent({
-        type: 'fileBlock',
-        attrs: {
-          dataUrl,
-          name: file.name,
-          type: file.type || 'application/octet-stream',
-          size: file.size,
-        },
-      })
-      .run()
+    for (const file of files) {
+      try {
+        await insertFile(editor, file, { noteId: currentNoteId, createFile })
+      } catch (err) {
+        error = err.message || 'Upload failed'
+      }
+    }
     editor.view.focus()
     e.target.value = ''
   }
@@ -658,17 +676,85 @@ let font = $derived(FONTS[fontIndex])
     const file = e.target.files?.[0]
     if (!file) return
     const text = await file.text()
-    const { marked } = await import('marked')
-    const html = await marked.parse(text)
+    const html = await markdownToHtml(text)
     if (editorApi) {
       editorApi.setContent(html)
       const div = document.createElement('div')
       div.innerHTML = html
       const plainText = div.textContent || ''
-      note.text = plainText
       note.html = html
+      note.content = JSON.stringify(editorApi.getJSON())
       updateCounts(plainText)
       queueSave()
+    }
+    e.target.value = ''
+  }
+
+  async function importPortable(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!file.name.endsWith('.wocus.zip') && !file.name.endsWith('.zip')) {
+      error = 'Please select a .wocus.zip file'
+      e.target.value = ''
+      return
+    }
+    const JSZip = (await import('jszip')).default
+    const zip = await JSZip.loadAsync(file)
+    const manifestFile = zip.file('manifest.json')
+    if (!manifestFile) {
+      error = 'Invalid portable file: missing manifest.json'
+      e.target.value = ''
+      return
+    }
+    const manifest = JSON.parse(await manifestFile.async('text'))
+    const noteFile = zip.file('note.md')
+    if (!noteFile) {
+      error = 'Invalid portable file: missing note.md'
+      e.target.value = ''
+      return
+    }
+    const md = await noteFile.async('text')
+    const { marked } = await import('marked')
+    const html = await marked.parse(md)
+    if (editorApi) {
+      editorApi.setContent(html)
+      const div = document.createElement('div')
+      div.innerHTML = html
+      const plainText = div.textContent || ''
+      // Create a new note for the import
+      const { createNote, createFile } = await import('./lib/db.js')
+      const newNote = await createNote({
+        title: manifest.title || 'Imported Note',
+        content: JSON.stringify(editorApi.getJSON()),
+        html,
+        text: plainText,
+      })
+      currentNoteId = newNote.id
+      note = newNote
+      notes = await getAllNotes()
+      updateCounts(plainText)
+      queueSave()
+      // Import attachments
+      for (const mf of manifest.files) {
+        const zipFile = zip.file(mf.path)
+        if (zipFile) {
+          const blob = await zipFile.async('blob')
+          await createFile({
+            noteId: newNote.id,
+            name: mf.name,
+            type: mf.type,
+            size: mf.size,
+            blob,
+            position: mf.position,
+          })
+        }
+      }
+      // Reload note to get updated files
+      const reloaded = await getNote(newNote.id)
+      if (reloaded) {
+        note = reloaded
+        loadContent()
+      }
     }
     e.target.value = ''
   }
@@ -783,8 +869,11 @@ let font = $derived(FONTS[fontIndex])
     document.addEventListener('pointerdown', revealChrome)
     document.addEventListener('wocus-create-page', handleCreatePage)
     document.addEventListener('wocus-navigate-page', handleNavigateToPage)
+    document.addEventListener('wocus-pick-file', (e) => {
+      if (e.detail?.accept?.startsWith('image/')) attachFileInput?.click()
+      else attachFileInput?.click()
+    })
     return () => {
-      darkQuery.removeEventListener('change', onSystemThemeChange)
       document.removeEventListener('keydown', handleKeydown)
       document.removeEventListener('keydown', handleTyping)
       document.removeEventListener('mousemove', handleMouseMove)
@@ -792,6 +881,10 @@ let font = $derived(FONTS[fontIndex])
       clearTimeout(chromeTimer)
       document.removeEventListener('wocus-create-page', handleCreatePage)
       document.removeEventListener('wocus-navigate-page', handleNavigateToPage)
+      document.removeEventListener('wocus-pick-file', (e) => {
+        if (e.detail?.accept?.startsWith('image/')) attachFileInput?.click()
+        else attachFileInput?.click()
+      })
     }
   })
 </script>
@@ -820,7 +913,7 @@ let font = $derived(FONTS[fontIndex])
 
 <section class="main-content"><article class="editor-wrap">
         <div class:editor-hidden={markdownView}>
-          <Editor onUpdate={handleUpdate} onReady={handleReady} />
+          <Editor onUpdate={handleUpdate} onReady={handleReady} noteId={currentNoteId} createFileFn={createFile} />
         </div>
         {#if markdownView}
           <div class="markdown-preview">{@html markdownSource}</div>
@@ -869,8 +962,15 @@ let font = $derived(FONTS[fontIndex])
         <button class="icon-btn" onclick={cycleFont} title="Font (⌘⌥A)" data-tip="Font (⌘⌥A)">
           <i class="fa-solid fa-font"></i>
         </button>
-        <button class="icon-btn" onclick={downloadText} title="Download (⌘S)" data-tip="Download (⌘S)">
-          <i class="fa-solid fa-download"></i>
+        <button class="icon-btn" onclick={downloadText} title="Download Markdown (⌘S)" data-tip="Download Markdown (⌘S)">
+          <i class="fa-solid fa-file-export"></i>
+        </button>
+        <button class="icon-btn" onclick={exportPortable} title="Export portable (with attachments)" data-tip="Export portable (with attachments)">
+          <i class="fa-solid fa-box-archive"></i>
+        </button>
+        <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="display:none" />
+        <button class="icon-btn" onclick={() => portableInput?.click()} title="Import portable (.wocus.zip)" data-tip="Import portable (.wocus.zip)">
+          <i class="fa-solid fa-box-open"></i>
         </button>
         <button class="icon-btn" onclick={printText} title="Print (⌘P)" data-tip="Print (⌘P)">
           <i class="fa-solid fa-print"></i>
@@ -881,6 +981,7 @@ let font = $derived(FONTS[fontIndex])
       </div>
       <input type="file" accept=".md,.markdown" bind:this={fileInput} onchange={handleFileImport} style="display:none" />
       <input type="file" bind:this={attachFileInput} onchange={attachFile} style="display:none" />
+      <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="display:none" />
       {#if showTemplateMenu}
         <div class="template-save-popup">
           <input type="text" bind:value={templateName} placeholder="Template name..." onkeydown={(e) => e.key === 'Enter' && saveTemplate()} />

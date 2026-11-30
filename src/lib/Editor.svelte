@@ -10,8 +10,10 @@
   import SlashCommandExtension from './slash.js'
   import { playKeySound } from './typingSound.js'
   import { FileNode } from './fileNode.js'
+  import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
+  import { handleFilesTransfer } from './upload.js'
 
-  let { onUpdate, onReady } = $props()
+  let { onUpdate, onReady, noteId = null, createFileFn = null } = $props()
 
   let el
   let editor
@@ -36,8 +38,24 @@
         DetailsSummary,
         SlashCommandExtension,
         FileNode,
+        Table.configure({ resizable: true }),
+        TableRow,
+        TableHeader,
+        TableCell,
       ],
       editorProps: {
+        handlePaste(_view, event) {
+          return handleFilesTransfer(event, tipTap, {
+            noteId,
+            createFile: createFileFn,
+          })
+        },
+        handleDrop(_view, event) {
+          return handleFilesTransfer(event, tipTap, {
+            noteId,
+            createFile: createFileFn,
+          })
+        },
         handleDOMEvents: {
           keydown: (_view, event) => {
             if (event.repeat) return false
@@ -166,6 +184,39 @@
   }
   .editor :global(details[open] > summary::before) { transform: rotate(90deg); }
   .editor :global(.ProseMirror details > div) { padding-left: 1em; }
+
+  /* Tables (Notion-like) */
+  .editor :global(.ProseMirror table) {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin: 0.8em 0;
+    overflow: hidden;
+  }
+  .editor :global(.ProseMirror th),
+  .editor :global(.ProseMirror td) {
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    vertical-align: top;
+    position: relative;
+    min-width: 60px;
+  }
+  .editor :global(.ProseMirror th) {
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    font-weight: 700;
+    text-align: left;
+  }
+  .editor :global(.ProseMirror tr.selectedCell),
+  .editor :global(.ProseMirror .selectedCell:after) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .editor :global(.ProseMirror .selectedCell:after) {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+  }
+  .editor :global(.ProseMirror table p) { margin: 0; }
+  .editor :global(.ProseMirror .tableWrapper) { overflow-x: auto; margin: 0.8em 0; }
+  .editor :global(.ProseMirror .column-resize-handle) {
+    position: absolute; right: -2px; top: 0; bottom: 0; width: 4px;
+    background: var(--accent); pointer-events: none;
+  }
 
   .editor :global(a[href^="page://"]) {
     display: inline-flex; align-items: center; gap: 4px;
