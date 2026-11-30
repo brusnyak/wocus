@@ -44,14 +44,14 @@
         TableCell,
       ],
       editorProps: {
-        handlePaste(view, event) {
-          return handleFilesTransfer(event, view, {
+        handlePaste(_view, event) {
+          return handleFilesTransfer(event, tipTap, {
             noteId,
             createFile: createFileFn,
           })
         },
-        handleDrop(view, event) {
-          return handleFilesTransfer(event, view, {
+        handleDrop(_view, event) {
+          return handleFilesTransfer(event, tipTap, {
             noteId,
             createFile: createFileFn,
           })

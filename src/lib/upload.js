@@ -9,12 +9,13 @@ const DATA_URL_LIMIT = 1.5 * 1024 * 1024 // embed data URL only for small files
 export const UPLOAD_SIZE_LIMIT = SIZE_LIMIT
 
 export function formatFileSize(bytes) {
-  if (!bytes || bytes <= 0) return ''
+  if (!bytes || bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']
   let i = 0
   let n = bytes
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++ }
-  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`
+  const rounded = n >= 10 || i === 0 ? Math.round(n) : Math.round(n * 10) / 10
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} ${units[i]}`
 }
 
 export function fileToDataUrl(file) {
@@ -60,7 +61,13 @@ export async function insertFile(editor, file, { noteId, createFile } = {}) {
         position: Date.now(),
       })
       fileId = rec.id
-    } catch { /* embedding still works without the DB copy */ }
+    } catch (e) {
+      // IndexedDB write failed — surface error but don't block insertion
+      window.dispatchEvent(new CustomEvent('wocus-upload-error', {
+        detail: { message: `Failed to store "${file.name}" locally: ${e.message}. File embedded in note only.` }
+      }))
+      // Continue without fileId — file will be embedded as data URL if small enough
+    }
   }
 
   editor
@@ -84,8 +91,7 @@ export async function insertFile(editor, file, { noteId, createFile } = {}) {
 }
 
 /** Handle paste/drop events: extract image/file items and insert them. */
-export function handleFilesTransfer(event, editor, opts) {
-  const dt = event.dataTransfer || event.clipboardData
+export async function handleFilesTransfer(event, editor, opts) {
   if (!dt) return false
   const files = []
   if (dt.files && dt.files.length) {
@@ -105,9 +111,11 @@ export function handleFilesTransfer(event, editor, opts) {
 
   event.preventDefault()
   for (const f of files) {
-    insertFile(editor, f, opts).catch(e => {
+    try {
+      await insertFile(editor, f, opts)
+    } catch (e) {
       window.dispatchEvent(new CustomEvent('wocus-upload-error', { detail: { message: e.message } }))
-    })
+    }
   }
   return true
 }

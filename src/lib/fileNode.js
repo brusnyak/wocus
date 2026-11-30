@@ -1,5 +1,5 @@
 import { Node } from '@tiptap/core'
-import { getFile } from './db.js'
+import { getFile, deleteFile } from './db.js'
 import { formatFileSize } from './upload.js'
 
 // CSS for the file-card node view (injected once).
@@ -200,22 +200,16 @@ export const FileNode = Node.create({
           loadBtn.onclick = async () => {
             loadBtn.disabled = true
             try {
-              currentUrl = await resolveBlobUrl(fileId)
-              objectUrl = currentUrl
-              // Persist dataUrl into the doc so export/print works after load
-              const pos = typeof getPos === 'function' ? getPos() : null
-              if (pos !== null && pos >= 0) {
-                editor.view.dispatch(
-                  editor.state.tr.setNodeMarkup(pos, null, { ...node.attrs, dataUrl: currentUrl })
-                )
-              }
+              const blobUrl = await resolveBlobUrl(fileId)
+              objectUrl = blobUrl
+              currentUrl = blobUrl
+              // Do NOT persist blob: URL to document — only data URLs are portable
               replace()
             } catch (e) {
               loadBtn.disabled = false
               sub.textContent = 'File missing from storage'
             }
           }
-          actions.appendChild(loadBtn)
         } else if (currentUrl) {
           const openBtn = document.createElement('button')
           openBtn.type = 'button'
@@ -239,7 +233,17 @@ export const FileNode = Node.create({
           const pos = typeof getPos === 'function' ? getPos() : null
           if (pos !== null && pos >= 0) {
             const n = editor.state.doc.nodeAt(pos)
-            if (n) editor.view.dispatch(editor.state.tr.delete(pos, pos + n.nodeSize))
+            if (n) {
+              // Delete file from IndexedDB if it has a fileId
+              if (fileId) {
+                deleteFile(fileId).catch(e => {
+                  window.dispatchEvent(new CustomEvent('wocus-upload-error', {
+                    detail: { message: `Failed to delete file from storage: ${e.message}` }
+                  }))
+                })
+              }
+              editor.view.dispatch(editor.state.tr.delete(pos, pos + n.nodeSize))
+            }
           }
         }
         actions.appendChild(removeBtn)
@@ -262,7 +266,16 @@ export const FileNode = Node.create({
           if (updatedNode.type.name !== 'fileBlock') return false
           node = updatedNode
           if ((updatedNode.attrs.dataUrl || '') !== currentUrl && updatedNode.attrs.dataUrl) {
+            // Revoke old object URL if we're replacing a blob: URL
+            if (objectUrl && currentUrl && currentUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(objectUrl)
+              objectUrl = null
+            }
             currentUrl = updatedNode.attrs.dataUrl
+            // Track new object URL if it's a blob:
+            if (currentUrl.startsWith('blob:')) {
+              objectUrl = currentUrl
+            }
           }
           replace()
           return true
