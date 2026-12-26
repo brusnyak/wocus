@@ -345,9 +345,25 @@ async function runTests() {
   document.dispatchEvent(new CustomEvent('wocus-pick-file', { detail: { accept: '*/*' } }))
   assert(slashEvents.some(e => e.accept === '*/*'), 'File slash command dispatches wocus-pick-file with */*')
   
+  // Test 9: PWA manifest is valid JSON with required fields
+  console.log('\n--- PWA manifest ---')
+  const fs = await import('fs')
+  const pwaManifest = JSON.parse(fs.readFileSync('public/manifest.json', 'utf8'))
+  assert(pwaManifest.name === 'Wocus', 'Manifest name set')
+  assert(pwaManifest.short_name === 'Wocus', 'Manifest short_name set')
+  assert(pwaManifest.display === 'standalone', 'Manifest installable as standalone app')
+  assert(Array.isArray(pwaManifest.icons) && pwaManifest.icons.length > 0, 'Manifest has icons')
+
+  // Test 10: Save indicator + cheat sheet present in styles
+  console.log('\n--- Durability / UX styles ---')
+  const css = fs.readFileSync('src/app.css', 'utf8')
+  assert(css.includes('.save-indicator'), 'Save indicator styled')
+  assert(css.includes('.cheat-sheet'), 'Cheat sheet styled')
+  assert(css.includes('.table-toolbar'), 'Table toolbar styled')
+
   // Summary
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
-  
+
   if (failed > 0) {
     process.exit(1)
   }

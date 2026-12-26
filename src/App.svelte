@@ -56,6 +56,7 @@ let charCount = $state(0)
 let wordCount = $state(0)
 let uiHidden = $state(false)
 let lastActivity = $state(Date.now())
+let saveStatus = $state('idle') // 'idle' | 'saving' | 'saved'
 let fileInput = $state(null)
 let attachFileInput = $state(null)
 let portableInput = $state(null)
@@ -66,6 +67,7 @@ let markdownView = $state(false)
 let markdownSource = $state('')
 let kanbanOpen = $state(false)
 let noteTags = $state([])
+let cheatOpen = $state(false)
 
   $effect(() => {
     document.documentElement.classList.toggle('ui-hidden', uiHidden)
@@ -201,17 +203,24 @@ let font = $derived(FONTS[fontIndex])
 
   function queueSave() {
     clearTimeout(saveTimer)
+    saveStatus = 'saving'
     saveTimer = setTimeout(async () => {
       if (!note || !currentNoteId || deletedNoteIds.has(currentNoteId)) return
       await saveNote($state.snapshot(note))
+      saveStatus = 'saved'
+      setTimeout(() => { saveStatus = 'idle' }, 1200)
     }, 400)
   }
 
   function flushSave() {
     clearTimeout(saveTimer)
     if (!note || !currentNoteId || deletedNoteIds.has(currentNoteId)) return
+    saveStatus = 'saving'
     // Best-effort immediate persist so an unsaved edit isn't lost on close.
-    void saveNote($state.snapshot(note))
+    void saveNote($state.snapshot(note)).then(() => {
+      saveStatus = 'saved'
+      setTimeout(() => { saveStatus = 'idle' }, 1200)
+    })
   }
 
   function handleUpdate({ html, json, text }) {
@@ -818,7 +827,17 @@ let font = $derived(FONTS[fontIndex])
     }
     if (mod && e.key === 's') { e.preventDefault(); downloadText() }
     if (mod && e.key === 'f') { e.preventDefault(); toggleSearch() }
-    if (e.key === 'Escape' && searchOpen) { toggleSearch() }
+    if (e.key === 'Escape') {
+      if (searchOpen) { toggleSearch() }
+      if (cheatOpen) { cheatOpen = false }
+    }
+    if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = document.activeElement?.tagName || ''
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault()
+        cheatOpen = !cheatOpen
+      }
+    }
   }
 
   let typingTimeout = null
@@ -1051,6 +1070,11 @@ let font = $derived(FONTS[fontIndex])
 
      {#if !uiHidden}
      <div class="word-count">{charCount} / {wordCount}</div>
+     {#if saveStatus !== 'idle'}
+     <div class="save-indicator" title={saveStatus === 'saving' ? 'Saving…' : 'Saved'}>
+       {#if saveStatus === 'saving'}⟳{:else}✓{/if}
+     </div>
+     {/if}
      {/if}
 
      <div class="icons-bottom-right">
@@ -1189,6 +1213,27 @@ let font = $derived(FONTS[fontIndex])
         }}
       />
   </div>
+    {#if cheatOpen}
+    <div class="cheat-sheet" onclick={() => cheatOpen = false}>
+      <div class="cheat-panel" onclick={(e) => e.stopPropagation()}>
+        <h3>Keyboard shortcuts</h3>
+        <div class="cheat-grid">
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>S</kbd><span>Download Markdown</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>P</kbd><span>Print</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>F</kbd><span>Search</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>⌥ / Alt</kbd> + <kbd>O</kbd><span>Organize with AI</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>⌥ / Alt</kbd> + <kbd>E</kbd><span>Cycle theme</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>⌥ / Alt</kbd> + <kbd>A</kbd><span>Cycle font</span></div>
+          <div><kbd>⌘ / Ctrl</kbd> + <kbd>⌥ / Alt</kbd> + <kbd>F</kbd><span>Fullscreen</span></div>
+          <div><kbd>/</kbd><span>Slash command menu</span></div>
+          <div><kbd>Tab / Shift+Tab</kbd><span>Move between table cells</span></div>
+          <div><kbd>Escape</kbd><span>Close menus / panels</span></div>
+          <div><kbd>?</kbd><span>Show this cheat sheet</span></div>
+        </div>
+        <button class="icon-btn" onclick={() => cheatOpen = false} title="Close">✕</button>
+      </div>
+    </div>
+    {/if}
 {/if}
 
 

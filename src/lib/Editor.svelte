@@ -83,6 +83,65 @@
     return TextSelection.near(view.state.doc, resolved.pos)
   }
 
+  /* Move ProseMirror selection to the next/previous table cell (Tab / Shift+Tab). */
+  function navigateCell(view, forward) {
+    const { state } = view
+    const { selection } = state
+    const fromPos = selection.$from
+    // locate the current table cell node and its position
+    let currentPos = null
+    for (let d = fromPos.depth; d >= 1; d--) {
+      const node = fromPos.node(d)
+      if (node.type.name === 'tableCell' || node.type.name === 'tableHeader') {
+        currentPos = fromPos.before(d)
+        break
+      }
+    }
+    if (currentPos === null) return false
+    const result = view.domAtPos(currentPos)
+    if (!result) return false
+    const cell = (result.node.nodeType === 1 ? result.node : result.node.parentElement)
+      ?.closest?.('td, th')
+    if (!cell) return false
+    const table = cell.closest('table')
+    if (!table) return false
+    const rows = Array.from(table.querySelectorAll('tr'))
+    let target = null
+    let found = false
+    const indices = forward ? [] : null
+    if (forward) {
+      for (const row of rows) {
+        const cells = Array.from(row.querySelectorAll('th, td'))
+        for (const c of cells) {
+          if (found) { target = c; break }
+          if (c === cell) found = true
+        }
+        if (target) break
+      }
+      if (!target) target = rows[0]?.querySelector('th, td') || null // wrap to first
+    } else {
+      for (let ri = rows.length - 1; ri >= 0; ri--) {
+        const cells = Array.from(rows[ri].querySelectorAll('th, td'))
+        for (let ci = cells.length - 1; ci >= 0; ci--) {
+          const c = cells[ci]
+          if (found) { target = c; break }
+          if (c === cell) found = true
+        }
+        if (target) break
+      }
+      if (!target) {
+        const last = rows[rows.length - 1]
+        target = last?.querySelector('th, td') || null // wrap to last
+      }
+    }
+    if (!target) return false
+    const pos = view.posAtDOM(target, 0)
+    if (typeof pos !== 'number') return false
+    view.dispatch(state.tr.setSelection(TextSelection.near(state.doc, pos)).scrollIntoView())
+    view.focus()
+    return true
+  }
+
   function showTableToolbar(view, cell, tipTap) {
     hideTableToolbar()
     const rect = cell.getBoundingClientRect()
@@ -179,6 +238,16 @@
       ],
       editorProps: {
         handleKeyDown(view, event) {
+          // Excel-like cell navigation inside tables
+          if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const cell = event.target.closest('td, th')
+            if (cell) {
+              event.preventDefault()
+              navigateCell(view, !event.shiftKey)
+              return true
+            }
+          }
+
           // Typing sounds only — slash commands are owned by SlashCommandExtension
           if (event.repeat) return false
           if (event.ctrlKey || event.metaKey || event.altKey) return false
