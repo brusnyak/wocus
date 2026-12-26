@@ -51,19 +51,24 @@
   }
 
   function handlePasteTable(event, tipTap) {
-    const dt = event.clipboardData
-    if (!dt) return false
-    const html = dt.getData('text/html')
-    if (!html || !/<table/i.test(html)) return false
-    const tmp = document.createElement('div')
-    tmp.innerHTML = html
-    const table = tmp.querySelector('table')
-    if (!table) return false
-    const json = htmlTableToTipTap(table)
-    if (!json) return false
-    event.preventDefault()
-    tipTap.chain().focus().insertContent(json).run()
-    return true
+    try {
+      const dt = event.clipboardData
+      if (!dt) return false
+      const html = dt.getData('text/html')
+      if (!html || !/<table/i.test(html)) return false
+      const tmp = document.createElement('div')
+      tmp.innerHTML = html
+      const table = tmp.querySelector('table')
+      if (!table) return false
+      const json = htmlTableToTipTap(table)
+      if (!json) return false
+      event.preventDefault()
+      tipTap.chain().focus().insertContent(json).run()
+      return true
+    } catch {
+      // Never let a malformed paste crash the editor — fall through to plain-text handling.
+      return false
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -111,6 +116,8 @@
     btn('→ Col', 'addColumnAfter', 'Insert column right')
     btn('− Row', 'deleteRow', 'Delete row')
     btn('− Col', 'deleteColumn', 'Delete column')
+    btn('↔ Merge', 'mergeCells', 'Merge selected cells')
+    btn('↕ Split', 'splitCell', 'Split cell')
     btn('✕ Table', 'deleteTable', 'Delete table')
     const headerBtn = document.createElement('button')
     headerBtn.type = 'button'

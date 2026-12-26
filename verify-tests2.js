@@ -285,14 +285,36 @@ async function runTests() {
   assert(backToMd.includes('**bold**'), 'HTML to Markdown: bold preserved')
   assert(backToMd.includes('*italic*') || backToMd.includes('_italic_'), 'HTML to Markdown: italic preserved')
   
-  // Test 7: Table extension registration
+  // Test 7: Table extension registration + commands on a real editor
   console.log('\n--- Table extension registration ---')
-  
+
   const { Table } = await import('@tiptap/extension-table')
   const tableExt = Table.configure({ resizable: true })
-  
+
   assert(tableExt.name === 'table', 'Table extension name correct')
   assert(tableExt.options.resizable === true, 'Table resizable option set')
+
+  const { Editor } = await import('@tiptap/core')
+  const StarterKit = (await import('@tiptap/starter-kit')).default
+  const { TableRow, TableHeader, TableCell } = await import('@tiptap/extension-table')
+  const dom = new JSDOM('<!DOCTYPE html><html><body><div id="t"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost' })
+  const editor = new Editor({
+    element: dom.window.document.getElementById('t'),
+    extensions: [
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false }),
+      tableExt, TableRow, TableHeader, TableCell,
+    ],
+    content: '',
+  })
+  const tableCmds = ['insertTable', 'addRowBefore', 'addRowAfter', 'addColumnBefore', 'addColumnAfter', 'deleteRow', 'deleteColumn', 'deleteTable', 'mergeCells', 'splitCell', 'toggleHeaderRow']
+  let allTableCmds = true
+  for (const cmd of tableCmds) {
+    const ok = typeof editor.commands[cmd] === 'function'
+    if (!ok) allTableCmds = false
+    assert(ok, `Table command ${cmd} exists on editor`)
+  }
+  editor.destroy()
+  assert(allTableCmds, 'All table commands present')
   
   // Test 8: Slash command table/image/file dispatch
   console.log('\n--- Slash command dispatch ---')

@@ -207,6 +207,13 @@ let font = $derived(FONTS[fontIndex])
     }, 400)
   }
 
+  function flushSave() {
+    clearTimeout(saveTimer)
+    if (!note || !currentNoteId || deletedNoteIds.has(currentNoteId)) return
+    // Best-effort immediate persist so an unsaved edit isn't lost on close.
+    void saveNote($state.snapshot(note))
+  }
+
   function handleUpdate({ html, json, text }) {
     if (!note || !loaded) return
     note.content = JSON.stringify(json)
@@ -869,11 +876,10 @@ let font = $derived(FONTS[fontIndex])
     document.addEventListener('pointerdown', revealChrome)
     document.addEventListener('wocus-create-page', handleCreatePage)
     document.addEventListener('wocus-navigate-page', handleNavigateToPage)
-    const handlePickFile = (e) => {
-      const attachInput = document.querySelector('input[type="file"]:not([accept=".md,.markdown"]):not([accept=".zip"])');
-      if (attachInput) attachInput.click();
-    };
-    document.addEventListener('wocus-pick-file', handlePickFile);
+    document.addEventListener('wocus-pick-file', handlePickFile)
+    // Durability: flush pending edits on close/navigate-away.
+    window.addEventListener('beforeunload', flushSave)
+    window.addEventListener('pagehide', flushSave)
     return () => {
       document.removeEventListener('keydown', handleKeydown)
       document.removeEventListener('keydown', handleTyping)
@@ -883,6 +889,8 @@ let font = $derived(FONTS[fontIndex])
       document.removeEventListener('wocus-create-page', handleCreatePage)
       document.removeEventListener('wocus-navigate-page', handleNavigateToPage)
       document.removeEventListener('wocus-pick-file', handlePickFile)
+      window.removeEventListener('beforeunload', flushSave)
+      window.removeEventListener('pagehide', flushSave)
     }
   })
 </script>
