@@ -361,6 +361,51 @@ async function runTests() {
   assert(css.includes('.cheat-sheet'), 'Cheat sheet styled')
   assert(css.includes('.table-toolbar'), 'Table toolbar styled')
 
+  // Test 11: HTML table -> TipTap JSON conversion (paste from Excel/Sheets)
+  console.log('\n--- Table paste conversion ---')
+  const { htmlTableToTipTap } = await import('./src/lib/tableUtils.js')
+
+  const dom2 = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
+    pretendToBeVisual: true,
+    url: 'http://localhost',
+  })
+  const doc2 = dom2.window.document
+
+  // Basic table
+  const t1 = doc2.createElement('table')
+  t1.innerHTML = '<tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr>'
+  const j1 = htmlTableToTipTap(t1)
+  assert(j1.type === 'table', 'Paste: root is table node')
+  assert(j1.content.length === 2, 'Paste: 2 rows')
+  assert(j1.content[0].type === 'tableRow', 'Paste: row is tableRow')
+  assert(j1.content[0].content.length === 2, 'Paste: row 0 has 2 cells')
+  assert(j1.content[0].content[0].type === 'tableCell', 'Paste: cell is tableCell')
+  assert(j1.content[0].content[0].content[0].content[0].text === 'A', 'Paste: cell text preserved')
+
+  // Table with thead header row
+  const t2 = doc2.createElement('table')
+  const thead = doc2.createElement('thead')
+  thead.innerHTML = '<tr><th>H1</th><th>H2</th></tr>'
+  const tbody = doc2.createElement('tbody')
+  tbody.innerHTML = '<tr><td>1</td><td>2</td></tr>'
+  t2.appendChild(thead)
+  t2.appendChild(tbody)
+  const j2 = htmlTableToTipTap(t2)
+  assert(j2.content[0].content[0].type === 'tableHeader', 'Paste: header row uses tableHeader')
+  assert(j2.content[0].content[0].content[0].content[0].text === 'H1', 'Paste: header text preserved')
+
+  // Table with colspan / rowspan
+  const t3 = doc2.createElement('table')
+  t3.innerHTML = '<tr><td colspan="2">X</td><td>Y</td></tr>'
+  const j3 = htmlTableToTipTap(t3)
+  assert(j3.content[0].content[0].attrs.colspan === 2, 'Paste: colspan attr preserved')
+  assert(j3.content[0].content[1].attrs.rowspan === undefined, 'Paste: no rowspan when absent')
+
+  // Empty / no table returns null
+  assert(htmlTableToTipTap(null) === null, 'Paste: null input returns null')
+  const empty = doc2.createElement('table')
+  assert(htmlTableToTipTap(empty) === null, 'Paste: empty table returns null')
+
   // Summary
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
 

@@ -13,6 +13,7 @@
   import { FileNode } from './fileNode.js'
   import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
   import { handleFilesTransfer } from './upload.js'
+  import { htmlTableToTipTap } from './tableUtils.js'
 
   let { onUpdate, onReady, noteId = null, createFileFn = null } = $props()
 
@@ -22,34 +23,6 @@
   /* ------------------------------------------------------------------ */
   /*  Paste: Excel / HTML tables -> TipTap table nodes                  */
   /* ------------------------------------------------------------------ */
-  function htmlTableToTipTap(tableEl) {
-    const rows = Array.from(tableEl.querySelectorAll('tr'))
-    if (!rows.length) return null
-    const hasThead = !!tableEl.querySelector('thead')
-    const content = []
-    rows.forEach((row, ri) => {
-      const isHeaderRow = ri === 0 && (hasThead || row.querySelectorAll('th').length > 0)
-      const cells = Array.from(row.querySelectorAll(isHeaderRow ? 'th' : 'th,td'))
-      if (!cells.length) return
-      const cellNodes = cells.map((cell) => {
-        const text = (cell.textContent || '').trim()
-        const cellContent = [{ type: 'paragraph', content: [{ type: 'text', text }] }]
-        const attrs = {}
-        const cs = cell.getAttribute('colspan')
-        if (cs) attrs.colspan = parseInt(cs, 10)
-        const rs = cell.getAttribute('rowspan')
-        if (rs) attrs.rowspan = parseInt(rs, 10)
-        return {
-          type: isHeaderRow ? 'tableHeader' : 'tableCell',
-          attrs,
-          content: cellContent,
-        }
-      })
-      content.push({ type: 'tableRow', content: cellNodes })
-    })
-    return { type: 'table', content }
-  }
-
   function handlePasteTable(event, tipTap) {
     try {
       const dt = event.clipboardData
@@ -108,7 +81,6 @@
     const rows = Array.from(table.querySelectorAll('tr'))
     let target = null
     let found = false
-    const indices = forward ? [] : null
     if (forward) {
       for (const row of rows) {
         const cells = Array.from(row.querySelectorAll('th, td'))
@@ -118,7 +90,7 @@
         }
         if (target) break
       }
-      if (!target) target = rows[0]?.querySelector('th, td') || null // wrap to first
+      if (!target) target = rows[0]?.querySelector('th, td') || null
     } else {
       for (let ri = rows.length - 1; ri >= 0; ri--) {
         const cells = Array.from(rows[ri].querySelectorAll('th, td'))
@@ -131,7 +103,7 @@
       }
       if (!target) {
         const last = rows[rows.length - 1]
-        target = last?.querySelector('th, td') || null // wrap to last
+        target = last?.querySelector('th, td') || null
       }
     }
     if (!target) return false
@@ -142,12 +114,25 @@
     return true
   }
 
+  function clampPos(x, y, width, height) {
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    let nx = x
+    let ny = y
+    if (nx + width > vw - 8) nx = vw - width - 8
+    if (nx < 8) nx = 8
+    if (ny + height > vh - 8) ny = vh - height - 8
+    if (ny < 8) ny = 8
+    return { x: nx, y: ny }
+  }
+
   function showTableToolbar(view, cell, tipTap) {
     hideTableToolbar()
     const rect = cell.getBoundingClientRect()
     const bar = document.createElement('div')
     bar.className = 'table-toolbar'
-    bar.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top - 42}px;z-index:140;display:flex;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px;box-shadow:var(--shadow-lg);font-family:var(--font-sans);font-size:12px;`
+    const { x, y } = clampPos(rect.left, rect.top - 42, 320, 36)
+    bar.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:140;display:flex;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px;box-shadow:var(--shadow-lg);font-family:var(--font-sans);font-size:12px;`
     const btn = (label, cmd, title) => {
       const b = document.createElement('button')
       b.type = 'button'
@@ -272,7 +257,7 @@
           })
         },
         handleDOMEvents: {
-          mousedown: (view, event) => {
+          mouseup: (view, event) => {
             const cell = event.target.closest('td, th')
             if (cell) {
               // Defer toolbar reveal so ProseMirror first moves the cursor into the cell

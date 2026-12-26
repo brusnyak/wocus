@@ -25,6 +25,18 @@ let slashX = 0
 let slashY = 0
 let tableGrid = null
 
+function clampPos(x, y, width, height) {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  let nx = x
+  let ny = y
+  if (nx + width > vw - 8) nx = vw - width - 8
+  if (nx < 8) nx = 8
+  if (ny + height > vh - 8) ny = vh - height - 8
+  if (ny < 8) ny = 8
+  return { x: nx, y: ny }
+}
+
 function exec(id, editor) {
   switch (id) {
     case 'h1': editor.commands.toggleHeading({ level: 1 }); break
@@ -71,11 +83,13 @@ function openTableGrid(editor) {
   const maxCols = 10
   const cell = 24
   const gap = 2
+  const gridW = maxCols * cell + (maxCols - 1) * gap + 18
+  const gridH = 20 + 15 + maxRows * (cell + gap) + 15 + 18
+  const { x: gx, y: gy } = clampPos(slashX, slashY + 6, gridW, gridH)
 
   const grid = document.createElement('div')
   grid.id = 'table-grid'
-  grid.style.cssText = `position:fixed;left:${slashX}px;top:${slashY + 6}px;z-index:220;display:flex;flex-direction:column;gap:7px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:9px;box-shadow:var(--shadow-lg);font-family:var(--font-sans);`
-
+  grid.style.cssText = `position:fixed;left:${gx}px;top:${gy}px;z-index:220;display:flex;flex-direction:column;gap:7px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:9px;box-shadow:var(--shadow-lg);font-family:var(--font-sans);`
   const label = document.createElement('div')
   label.style.cssText = `text-align:center;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:0.4px;text-transform:uppercase;`
   label.textContent = 'Insert table'
@@ -177,9 +191,10 @@ function showMenu(x, y, editor) {
   filterText = ''
   slashX = x
   slashY = y
+  const { x: nx, y: ny } = clampPos(x, y, 210, 260)
   menu = document.createElement('div')
   menu.id = 'slash-menu'
-  menu.style.cssText = `position:fixed;left:${x}px;top:${y + 4}px;z-index:210;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg);padding:7px;min-width:210px;font-family:var(--font-sans);font-size:13px;`
+  menu.style.cssText = `position:fixed;left:${nx}px;top:${ny}px;z-index:210;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg);padding:7px;min-width:210px;font-family:var(--font-sans);font-size:13px;`
   render(editor)
   document.body.appendChild(menu)
 }
