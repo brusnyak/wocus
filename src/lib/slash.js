@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 
 const blocks = [
   { id: 'h1', label: 'Heading 1', icon: 'H1' },
@@ -178,7 +178,13 @@ function render(editor) {
     btn.className = 'slash-item'
     if (i === selectedIndex) btn.classList.add('slash-selected')
     btn.innerHTML = `<span style="width:22px;text-align:center;font-size:12px;opacity:0.7">${b.icon}</span><span>${b.label}</span>`
-    btn.onmouseenter = () => { selectedIndex = i; render(editor) }
+    // Hover must NOT re-render (innerHTML rebuild destroys the button under the
+    // cursor mid-click — reproduced: real mouse click on /table did nothing).
+    btn.onmouseenter = () => {
+      selectedIndex = i
+      menu.querySelectorAll('.slash-selected').forEach((el) => el.classList.remove('slash-selected'))
+      btn.classList.add('slash-selected')
+    }
     btn.onclick = () => exec(b.id, editor)
     menu.appendChild(btn)
   })
@@ -249,8 +255,17 @@ export default Extension.create({
 
           if (event.key === '/' && !event.ctrlKey && !event.metaKey) {
             const { selection } = view.state
-            const { empty, $from } = selection
-            if (empty && $from.parent.textContent.length === 0) {
+            const { $from } = selection
+            // Trigger when nothing precedes the cursor in this block. (Not
+            // "selection empty + empty parent": after select-all+delete PM
+            // leaves a non-collapsed selection at doc level — reproduced.)
+            const beforeCursor = $from.parent.textContent.slice(0, $from.parentOffset)
+            if (beforeCursor === '') {
+              if (!selection.empty) {
+                view.dispatch(view.state.tr.setSelection(
+                  TextSelection.create(view.state.doc, $from.pos)
+                ).scrollIntoView())
+              }
               const coords = view.coordsAtPos($from.pos)
               showMenu(coords.left, coords.bottom, editor)
               return true

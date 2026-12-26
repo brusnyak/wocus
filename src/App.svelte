@@ -47,6 +47,17 @@ let chromeTimer
   const FONTS = ['monospace', 'serif', 'sans-serif']
   let fontIndex = $state(0)
 
+  // Readability: base editor font size, persisted. Default 19px (eyes-on, no squinting).
+  let fontSize = $state(19)
+  try {
+    const saved = parseInt(localStorage.getItem('wocus_font_size') || '', 10)
+    if (saved >= 14 && saved <= 28) fontSize = saved
+  } catch {}
+  function adjustFontSize(delta) {
+    fontSize = Math.min(28, Math.max(14, fontSize + delta))
+    try { localStorage.setItem('wocus_font_size', String(fontSize)) } catch {}
+  }
+
   const THEMES = ['auto', 'light', 'dark', 'solarized']
   let themeIndex = $state(0)
 
@@ -895,6 +906,7 @@ let font = $derived(FONTS[fontIndex])
     document.addEventListener('pointerdown', revealChrome)
     document.addEventListener('wocus-create-page', handleCreatePage)
     document.addEventListener('wocus-navigate-page', handleNavigateToPage)
+    const handlePickFile = () => { attachFileInput?.click() }
     document.addEventListener('wocus-pick-file', handlePickFile)
     // Durability: flush pending edits on close/navigate-away.
     window.addEventListener('beforeunload', flushSave)
@@ -917,7 +929,7 @@ let font = $derived(FONTS[fontIndex])
 {#if !loaded}
   <div class="loading">Loading...</div>
 {:else}
-  <div class="app-shell" class:font-serif={font === 'serif'} class:font-sans={font === 'sans-serif'} class:sidebar-open={!sidebarCollapsed}>
+  <div class="app-shell" class:font-serif={font === 'serif'} class:font-sans={font === 'sans-serif'} class:sidebar-open={!sidebarCollapsed} style="--editor-font-size:{fontSize}px">
     {#if error}
       <div class="error-toast">
         <span>{error}</span>
@@ -987,6 +999,8 @@ let font = $derived(FONTS[fontIndex])
         <button class="icon-btn" onclick={cycleFont} title="Font (⌘⌥A)" data-tip="Font (⌘⌥A)">
           <i class="fa-solid fa-font"></i>
         </button>
+        <button class="icon-btn" onclick={() => adjustFontSize(-1)} title="Decrease font size" data-tip="Decrease font size" style="font-size:11px;font-weight:700">A−</button>
+        <button class="icon-btn" onclick={() => adjustFontSize(1)} title="Increase font size" data-tip="Increase font size" style="font-size:15px;font-weight:700">A+</button>
         <button class="icon-btn" onclick={downloadText} title="Download Markdown (⌘S)" data-tip="Download Markdown (⌘S)">
           <i class="fa-solid fa-file-export"></i>
         </button>
@@ -1227,8 +1241,10 @@ let font = $derived(FONTS[fontIndex])
           <div><kbd>⌘ / Ctrl</kbd> + <kbd>⌥ / Alt</kbd> + <kbd>F</kbd><span>Fullscreen</span></div>
           <div><kbd>/</kbd><span>Slash command menu</span></div>
           <div><kbd>Tab / Shift+Tab</kbd><span>Move between table cells</span></div>
+          <div><kbd>Enter (last cell)</kbd><span>New table row</span></div>
           <div><kbd>Escape</kbd><span>Close menus / panels</span></div>
           <div><kbd>?</kbd><span>Show this cheat sheet</span></div>
+          <div><kbd>A− / A+</kbd><span>Editor text size (saved)</span></div>
         </div>
         <button class="icon-btn" onclick={() => cheatOpen = false} title="Close">✕</button>
       </div>

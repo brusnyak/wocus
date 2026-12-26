@@ -13,7 +13,7 @@
   import { FileNode } from './fileNode.js'
   import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
   import { handleFilesTransfer } from './upload.js'
-  import { htmlTableToTipTap } from './tableUtils.js'
+  import { htmlTableToTipTap, plainTextToSegments } from './tableUtils.js'
 
   let { onUpdate, onReady, noteId = null, createFileFn = null } = $props()
 
@@ -28,16 +28,32 @@
       const dt = event.clipboardData
       if (!dt) return false
       const html = dt.getData('text/html')
-      if (!html || !/<table/i.test(html)) return false
-      const tmp = document.createElement('div')
-      tmp.innerHTML = html
-      const table = tmp.querySelector('table')
-      if (!table) return false
-      const json = htmlTableToTipTap(table)
-      if (!json) return false
-      event.preventDefault()
-      tipTap.chain().focus().insertContent(json).run()
-      return true
+      if (html && /<table/i.test(html)) {
+        const tmp = document.createElement('div')
+        tmp.innerHTML = html
+        const table = tmp.querySelector('table')
+        if (table) {
+          const json = htmlTableToTipTap(table)
+          if (json) {
+            event.preventDefault()
+            tipTap.chain().focus().insertContent(json).run()
+            return true
+          }
+        }
+      }
+      // Plain-text flavors: markdown tables and TSV (Excel copy without HTML).
+      // Only intercept when a real table block is detected; otherwise fall
+      // through so ProseMirror's default paste keeps formatting/links.
+      const text = dt.getData('text/plain')
+      if (text && text.includes('\n')) {
+        const segments = plainTextToSegments(text)
+        if (segments) {
+          event.preventDefault()
+          tipTap.chain().focus().insertContent(segments).run()
+          return true
+        }
+      }
+      return false
     } catch {
       // Never let a malformed paste crash the editor — fall through to plain-text handling.
       return false
@@ -49,19 +65,28 @@
   /* ------------------------------------------------------------------ */
   let tableToolbar = null
 
-  function selectCellPos(view, cell) {
+  /* Absolute PM position of a text cursor at the start of a cell's first block.
+   * (TextSelection.near from a cell-start boundary either lands before the
+   * cell — table commands then silently no-op — or throws in findFrom.) */
+  function textPosInCell(view, cell) {
     const pos = view.posAtDOM(cell, 0)
-    if (pos === null) return null
-    const resolved = view.state.doc.resolve(pos)
-    return TextSelection.near(view.state.doc, resolved.pos)
+    if (pos === null || typeof pos !== 'number') return null
+    const resolvedPos = view.state.doc.resolve(pos)
+    const parentName = resolvedPos.parent.type.name
+    if (parentName === 'tableCell' || parentName === 'tableHeader') return pos + 1
+    return pos
   }
 
-  /* Move ProseMirror selection to the next/previous table cell (Tab / Shift+Tab). */
-  function navigateCell(view, forward) {
+  function selectCellPos(view, cell) {
+    const target = textPosInCell(view, cell)
+    if (target === null) return null
+    return TextSelection.create(view.state.doc, target)
+  }
+
+  /* Locate the table cell containing the current selection (PM state, not DOM events). */
+  function getCellInfo(view) {
     const { state } = view
-    const { selection } = state
-    const fromPos = selection.$from
-    // locate the current table cell node and its position
+    const fromPos = state.selection.$from
     let currentPos = null
     for (let d = fromPos.depth; d >= 1; d--) {
       const node = fromPos.node(d)
@@ -70,14 +95,55 @@
         break
       }
     }
-    if (currentPos === null) return false
-    const result = view.domAtPos(currentPos)
-    if (!result) return false
-    const cell = (result.node.nodeType === 1 ? result.node : result.node.parentElement)
-      ?.closest?.('td, th')
-    if (!cell) return false
+    if (currentPos === null) return null
+    // nodeDOM (not domAtPos): at a cell-start boundary domAtPos may return the
+    // row/tbody element, whose closest('td,th') is null (reproduced).
+    let cell = null
+    try {
+      const dom = view.nodeDOM(currentPos)
+      const el = dom && (dom.nodeType === 1 ? dom : dom.parentElement)
+      cell = el ? el.closest?.('td, th') : null
+    } catch {}
+    if (!cell) {
+      const result = view.domAtPos(currentPos)
+      if (!result) return null
+      cell = (result.node.nodeType === 1 ? result.node : result.node.parentElement)
+        ?.closest?.('td, th')
+    }
+    if (!cell) return null
     const table = cell.closest('table')
-    if (!table) return false
+    if (!table) return null
+    const cells = Array.from(table.querySelectorAll('th, td'))
+    return { cell, table, cells, isLastCell: cells[cells.length - 1] === cell }
+  }
+
+  function selectDomCell(view, cellEl) {
+    const target = textPosInCell(view, cellEl)
+    if (target === null) return false
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).scrollIntoView())
+    view.focus()
+    return true
+  }
+
+  /* Enter (last cell) / Tab (last cell): append a row below and focus its first cell. */
+  function addRowBelowAndFocusFirst(view, tipTap) {
+    const ok = tipTap.commands.addRowAfter()
+    if (!ok) return false
+    const info = getCellInfo(view)
+    if (!info) return true
+    const rows = Array.from(info.table.querySelectorAll('tr'))
+    const lastRow = rows[rows.length - 1]
+    const firstCell = lastRow && lastRow.querySelector('th, td')
+    if (firstCell) selectDomCell(view, firstCell)
+    return true
+  }
+
+  /* Move ProseMirror selection to the next/previous table cell (Tab / Shift+Tab). */
+  function navigateCell(view, forward, tipTap) {
+    const info = getCellInfo(view)
+    if (!info) return false
+    const { cell, table, isLastCell } = info
+    if (forward && isLastCell) return addRowBelowAndFocusFirst(view, tipTap)
     const rows = Array.from(table.querySelectorAll('tr'))
     let target = null
     let found = false
@@ -90,7 +156,6 @@
         }
         if (target) break
       }
-      if (!target) target = rows[0]?.querySelector('th, td') || null
     } else {
       for (let ri = rows.length - 1; ri >= 0; ri--) {
         const cells = Array.from(rows[ri].querySelectorAll('th, td'))
@@ -107,11 +172,7 @@
       }
     }
     if (!target) return false
-    const pos = view.posAtDOM(target, 0)
-    if (typeof pos !== 'number') return false
-    view.dispatch(state.tr.setSelection(TextSelection.near(state.doc, pos)).scrollIntoView())
-    view.focus()
-    return true
+    return selectDomCell(view, target)
   }
 
   function clampPos(x, y, width, height) {
@@ -223,13 +284,24 @@
       ],
       editorProps: {
         handleKeyDown(view, event) {
-          // Excel-like cell navigation inside tables
-          if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            const cell = event.target.closest('td, th')
-            if (cell) {
-              event.preventDefault()
-              navigateCell(view, !event.shiftKey)
-              return true
+          // Excel-like cell navigation inside tables (selection-based, not event.target)
+          if ((event.key === 'Tab' || event.key === 'Enter')
+              && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const info = getCellInfo(view)
+            if (info) {
+              if (event.key === 'Tab') {
+                event.preventDefault()
+                navigateCell(view, !event.shiftKey, tipTap)
+                return true
+              }
+              // Enter in the last cell -> new row below (owner expectation, Excel-like).
+              // Enter elsewhere in a cell keeps the default (new paragraph in cell).
+              if (info.isLastCell) {
+                event.preventDefault()
+                playKeySound('enter')
+                addRowBelowAndFocusFirst(view, tipTap)
+                return true
+              }
             }
           }
 

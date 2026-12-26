@@ -3,6 +3,8 @@
 // in the note via FileNode. Large files keep a blob object-URL preview and a
 // lazy "load" button instead of bloating the note JSON with a data URL.
 
+import { TextSelection } from '@tiptap/pm/state'
+
 const SIZE_LIMIT = 15 * 1024 * 1024 // 15 MB per attachment
 const DATA_URL_LIMIT = 1.5 * 1024 * 1024 // embed data URL only for small files
 
@@ -83,8 +85,41 @@ export async function insertFile(editor, file, { noteId, createFile } = {}) {
         fileId,
         isImage,
       },
-    })
+    }, { updateSelection: false })
     .run()
+  // Collapse the cursor to just after the inserted node. Without this,
+  // insertContent leaves the inserted range selected and the next keystroke
+  // replaces (deletes) the attachment — reproduced in browser E2E.
+  // (TextSelection.near at doc end throws in this PM version — avoid it.)
+  try {
+    let foundPos = null
+    let foundSize = 0
+    editor.state.doc.descendants((n, pos) => {
+      if (foundPos === null && n.type.name === 'fileBlock'
+          && n.attrs.name === file.name
+          && (n.attrs.fileId || null) === (fileId || null)) {
+        foundPos = pos
+        foundSize = n.nodeSize
+      }
+    })
+    if (foundPos !== null) {
+      const afterPos = foundPos + foundSize
+      const next = editor.state.doc.nodeAt(afterPos)
+      let cursor
+      if (next && next.isTextblock) {
+        cursor = afterPos + 1
+      } else {
+        editor.view.dispatch(
+          editor.state.tr.insert(afterPos, editor.schema.nodes.paragraph.create())
+        )
+        cursor = afterPos + 1
+      }
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, cursor))
+      )
+      editor.view.focus()
+    }
+  } catch {}
   // Ensure the note is re-serialized/saved after insertion.
   editor.view.dispatch(editor.state.tr.setMeta('wocus-file-insert', true))
   return true

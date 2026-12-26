@@ -406,6 +406,29 @@ async function runTests() {
   const empty = doc2.createElement('table')
   assert(htmlTableToTipTap(empty) === null, 'Paste: empty table returns null')
 
+  // Plain-text flavors: markdown tables + TSV (no HTML clipboard involved)
+  const { plainTextToSegments } = await import('./src/lib/tableUtils.js')
+
+  const mdSeg = plainTextToSegments('| When | Do |\n| --- | --- |\n| Now | Exam |\n| March | Decide |\n')
+  assert(mdSeg !== null && mdSeg.length === 1 && mdSeg[0].type === 'table', 'Paste MD: one table segment')
+  assert(mdSeg[0].content.length === 3, 'Paste MD: header + 2 body rows (separator dropped)')
+  assert(mdSeg[0].content[0].content[0].type === 'tableHeader', 'Paste MD: first row is header')
+  assert(mdSeg[0].content[1].content[1].content[0].content[0].text === 'Exam', 'Paste MD: cell text trimmed')
+
+  const tsvSeg = plainTextToSegments('Name\tScore\nAnn\t9\nBob\t7\n')
+  assert(tsvSeg !== null && tsvSeg[0].type === 'table', 'Paste TSV: table segment')
+  assert(tsvSeg[0].content.length === 3, 'Paste TSV: 3 rows')
+  assert(tsvSeg[0].content[2].content[0].content[0].content[0].text === 'Bob', 'Paste TSV: cell text')
+
+  const mixedSeg = plainTextToSegments('Intro line\n| A | B |\n| - | - |\n| 1 | 2 |\nOutro\n')
+  assert(mixedSeg !== null && mixedSeg.length === 3, 'Paste mixed: para + table + para')
+  assert(mixedSeg[0].type === 'paragraph' && mixedSeg[1].type === 'table' && mixedSeg[2].type === 'paragraph',
+    'Paste mixed: segment order preserved')
+
+  assert(plainTextToSegments('just some words\nsecond line\n') === null, 'Paste plain: no table -> null (default paste)')
+  assert(plainTextToSegments('single line, no newline') === null, 'Paste single-line: null')
+  assert(plainTextToSegments('') === null, 'Paste empty: null')
+
   // Summary
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
 

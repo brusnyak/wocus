@@ -212,13 +212,13 @@ body {
   transition: background 0.3s, color 0.3s, padding-left 0.25s ease;
   padding: 60px 72px 80px;
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: var(--editor-font-size, 19px);
 }
 .app-shell.font-serif { font-family: var(--font-serif); }
 .app-shell.font-mono { font-family: var(--font-mono); }
 .app-shell.sidebar-open { padding-left: 360px; }
 
-.main-content { max-width: 820px; margin: 0 auto; line-height: 1.7; }
+.main-content { max-width: 720px; margin: 0 auto; line-height: 1.7; }
 .editor-wrap { min-height: 80vh; }
 
 /* ---------- Toasts / feedback ---------- */
@@ -378,9 +378,9 @@ body {
 
 /* ---------- Responsive ---------- */
 @media (max-width: 768px) {
-  .app-shell { padding: 56px 16px 80px; font-size: 17px; }
+  .app-shell { padding: 56px 16px 80px; font-size: var(--editor-font-size, 19px); }
   .app-shell.sidebar-open { padding-left: 16px; }
-  .main-content { font-size: 17px; line-height: 1.7; }
+  .main-content { line-height: 1.7; }
   .icons-top { top: 0; left: 48px; right: 0; height: 48px; flex-direction: row; align-items: center; gap: 3px; overflow-x: auto; padding: 0 6px; background: var(--bg); }
   .icons-top::-webkit-scrollbar { display: none; }
   .icons-top .icon-btn { width: 40px; height: 40px; }

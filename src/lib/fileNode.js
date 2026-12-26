@@ -61,11 +61,42 @@ async function resolveBlobUrl(fileId) {
   return URL.createObjectURL(rec.blob)
 }
 
+/* Convert a data: URL to a blob: URL synchronously. Chrome refuses top-level
+ * window.open() navigation to many data: URLs (returns null) — blob URLs open
+ * reliably and keep the popup within the user gesture. */
+function openableUrl(url) {
+  if (!url || !url.startsWith('data:')) return url
+  try {
+    const comma = url.indexOf(',')
+    const meta = url.slice(5, comma)
+    const mime = meta.split(';')[0] || 'application/octet-stream'
+    const isB64 = meta.includes(';base64')
+    const raw = url.slice(comma + 1)
+    const bin = isB64 ? atob(raw) : decodeURIComponent(raw)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return URL.createObjectURL(new Blob([bytes], { type: mime }))
+  } catch {
+    return url
+  }
+}
+
+function openInNewTab(url) {
+  const opened = window.open(openableUrl(url), '_blank', 'noopener')
+  if (!opened) {
+    // Popup blocked fallback: trigger a download so the user still gets the file.
+    triggerDownload(url, 'wocus-file')
+  }
+}
+
 export const FileNode = Node.create({
   name: 'fileBlock',
   group: 'block',
   inline: false,
-  selectable: true,
+  // Not selectable: a NodeSelection on this node made Chrome render all card
+  // text invisible (PM hideselection/::selection interaction, reproduced in
+  // browser screenshots). Removal happens via the card's ✕ button instead.
+  selectable: false,
   addAttributes() {
     return {
       dataUrl: { default: '' },
@@ -160,17 +191,19 @@ export const FileNode = Node.create({
         const wrap = document.createElement('div')
         wrap.setAttribute('data-file-block', '')
         wrap.className = isImage ? 'wocus-file-imgwrap' : ''
-
         if (isImage && currentUrl) {
           const img = document.createElement('img')
           img.src = currentUrl
           img.alt = name
-          img.onclick = (e) => { e.stopPropagation(); window.open(currentUrl, '_blank', 'noopener') }
+          img.onclick = (e) => { e.stopPropagation(); openInNewTab(currentUrl) }
           wrap.appendChild(img)
         }
 
         const card = document.createElement('div')
         card.className = 'wocus-file-card'
+        // Keep editor focus when interacting with card controls: without this,
+        // mousedown blurs the editor and following keystrokes are lost.
+        card.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault() })
 
         const icon = document.createElement('span')
         icon.className = 'wfc-icon'
@@ -208,7 +241,7 @@ export const FileNode = Node.create({
               objectUrl = blobUrl
               currentUrl = blobUrl
               // Do NOT persist blob: URL to document — only data URLs are portable
-              replace()
+              renderInto()
             } catch (e) {
               loadBtn.disabled = false
               sub.textContent = 'File missing from storage'
@@ -223,7 +256,7 @@ export const FileNode = Node.create({
             if (!url.startsWith('data:') && fileId) {
               try { url = await resolveBlobUrl(fileId) } catch {}
             }
-            window.open(url, '_blank', 'noopener')
+            openInNewTab(url)
           }
           actions.appendChild(openBtn)
 
@@ -268,12 +301,17 @@ export const FileNode = Node.create({
         return wrap
       }
 
-      let dom = build()
-      const replace = () => {
-        const next = build()
-        if (dom.parentNode) dom.parentNode.replaceChild(next, dom)
-        dom = next
+      // Stable root: ProseMirror tracks the returned dom element. Swapping it
+      // out via replaceChild (the old update path) left PM painting into the
+      // detached old node — card text invisible, card lost on next edit.
+      const dom = document.createElement('div')
+      const renderInto = () => {
+        const built = build()
+        dom.className = built.className
+        dom.setAttribute('data-file-block', '')
+        dom.replaceChildren(...built.childNodes)
       }
+      renderInto()
 
       return {
         dom,
@@ -292,7 +330,7 @@ export const FileNode = Node.create({
               objectUrl = currentUrl
             }
           }
-          replace()
+          renderInto()
           return true
         },
         selectNode: () => { dom.style.outline = '2px solid var(--accent)' },
