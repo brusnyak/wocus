@@ -24,6 +24,8 @@ When AI is enabled, the browser sends selected note content directly to the user
 | Local-first notes | Stores notes, settings, and templates in IndexedDB. |
 | Distraction-free editor | TipTap editor with autosave, keyboard shortcuts, themes, and fullscreen mode. |
 | Slash commands | Supports headings, dividers, toggles, todos, lists, code blocks, links, images, and rich text editing. |
+| Excel-like tables | `/table` opens a grid picker to insert any size (not hardcoded), paste Excel/Sheets tables directly, plus a cell toolbar to add/remove rows & columns and toggle headers. |
+| Images & files | Inline image previews (click to open full-size) and a Download button to pull attachments back out of a note. |
 | AI organization | Converts raw notes into structured sections, headings, todos, toggles, dividers, and tags. |
 | Dual-view workflow | Keeps the original capture flow while supporting organized/structured note output. |
 | Multi-note workspace | Supports note creation, switching, nested pages, sidebars, and navigation. |

@@ -8,18 +8,21 @@ function ensureStyles() {
   if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return
   const css = `
 .wocus-file-card{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:8px 0;
-  border:1px solid var(--border);border-radius:8px;background:var(--surface);max-width:560px}
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);max-width:600px;
+  box-shadow:var(--shadow-sm);transition:transform 0.1s,box-shadow 0.2s,border-color 0.2s;}
+.wocus-file-card:hover{border-color:var(--border-strong);box-shadow:var(--shadow);}
 .wocus-file-card .wfc-icon{font-size:22px;line-height:1;flex:none}
 .wocus-file-card .wfc-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .wocus-file-card .wfc-name{font-weight:600;font-size:0.9em;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wocus-file-card .wfc-sub{font-size:0.75em;color:var(--muted)}
+.wocus-file-card .wfc-sub{font-size:0.72em;color:var(--muted)}
 .wocus-file-card .wfc-actions{display:flex;gap:6px;flex:none}
 .wocus-file-card button{border:1px solid var(--border);background:transparent;color:var(--accent);
-  border-radius:5px;padding:4px 10px;font-size:0.8em;cursor:pointer}
-.wocus-file-card button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.wocus-file-imgwrap{margin:8px 0;max-width:100%}
-.wocus-file-imgwrap > img{max-width:100%;height:auto;display:block;border-radius:6px;border:1px solid var(--border)}
-.wocus-file-imgwrap .wocus-file-card{margin-top:4px}
+  border-radius:6px;padding:4px 10px;font-size:0.78em;cursor:pointer;font:inherit}
+.wocus-file-card button:hover{background:color-mix(in srgb,var(--accent) 10%,transparent);border-color:var(--accent)}
+.wocus-file-imgwrap{margin:8px 0;max-width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:var(--bg)}
+.wocus-file-imgwrap > img{max-width:100%;height:auto;display:block;border-radius:6px;border:1px solid var(--border);cursor:pointer;transition:transform 0.2s}
+.wocus-file-imgwrap > img:hover{transform:scale(1.02)}
+.wocus-file-imgwrap .wocus-file-card{margin-top:6px}
 `
   const tag = document.createElement('style')
   tag.id = STYLE_ID
@@ -162,6 +165,7 @@ export const FileNode = Node.create({
           const img = document.createElement('img')
           img.src = currentUrl
           img.alt = name
+          img.onclick = (e) => { e.stopPropagation(); window.open(currentUrl, '_blank', 'noopener') }
           wrap.appendChild(img)
         }
 
@@ -213,16 +217,27 @@ export const FileNode = Node.create({
         } else if (currentUrl) {
           const openBtn = document.createElement('button')
           openBtn.type = 'button'
-          openBtn.textContent = isImage ? 'Open' : 'Download'
+          openBtn.textContent = isImage ? 'Open image' : 'Open'
           openBtn.onclick = async () => {
             let url = currentUrl
             if (!url.startsWith('data:') && fileId) {
               try { url = await resolveBlobUrl(fileId) } catch {}
             }
-            if (isImage) window.open(url, '_blank', 'noopener')
-            else triggerDownload(url, name)
+            window.open(url, '_blank', 'noopener')
           }
           actions.appendChild(openBtn)
+
+          const dlBtn = document.createElement('button')
+          dlBtn.type = 'button'
+          dlBtn.textContent = 'Download'
+          dlBtn.onclick = async () => {
+            let url = currentUrl
+            if (!url.startsWith('data:') && fileId) {
+              try { url = await resolveBlobUrl(fileId) } catch {}
+            }
+            triggerDownload(url, name)
+          }
+          actions.appendChild(dlBtn)
         }
 
         const removeBtn = document.createElement('button')

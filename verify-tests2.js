@@ -20,6 +20,7 @@ global.HTMLElement = dom.window.HTMLElement
 global.HTMLInputElement = dom.window.HTMLInputElement
 global.HTMLDivElement = dom.window.HTMLDivElement
 global.HTMLButtonElement = dom.window.HTMLButtonElement
+global.CustomEvent = dom.window.CustomEvent
 global.customElements = dom.window.customElements
 
 // Mock IndexedDB
@@ -111,7 +112,9 @@ async function runTests() {
   // Simulate revokeObjectURL tracking
   let revokedUrls = []
   global.URL.revokeObjectURL = (url) => { revokedUrls.push(url) }
-  global.URL.createObjectURL = (blob) => `blob:http://localhost/mock-${Date.now()}`
+  // Mock URL with a counter so blob URLs are unique within the same ms
+  let urlCounter = 0
+  global.URL.createObjectURL = (blob) => `blob:http://localhost/mock-${++urlCounter}`
   
   // Create mock blob
   const mockBlob = new Blob(['test content'], { type: 'text/plain' })
@@ -154,6 +157,7 @@ async function runTests() {
   ]
   
   const zip = new JSZip()
+  zip.file('note.md', '# Test\n\nContent')
   const manifest = []
   for (const f of mockFiles) {
     const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, '_')
@@ -176,7 +180,7 @@ async function runTests() {
   assert(zip.files.has('attachments/1_image.png'), 'Export includes attachment 1')
   assert(zip.files.has('attachments/2_doc.pdf'), 'Export includes attachment 2')
   
-  const manifestContent = JSON.parse(await zip.files.get('manifest.json').async('text'))
+  const manifestContent = JSON.parse(zip.files.get('manifest.json'))
   assert(manifestContent.files.length === 2, 'Manifest has 2 files')
   assert(manifestContent.files[0].name === 'image.png', 'Manifest file 1 name correct')
   assert(manifestContent.files[1].name === 'doc.pdf', 'Manifest file 2 name correct')

@@ -869,10 +869,11 @@ let font = $derived(FONTS[fontIndex])
     document.addEventListener('pointerdown', revealChrome)
     document.addEventListener('wocus-create-page', handleCreatePage)
     document.addEventListener('wocus-navigate-page', handleNavigateToPage)
-    document.addEventListener('wocus-pick-file', (e) => {
-      if (e.detail?.accept?.startsWith('image/')) attachFileInput?.click()
-      else attachFileInput?.click()
-    })
+    const handlePickFile = (e) => {
+      const attachInput = document.querySelector('input[type="file"]:not([accept=".md,.markdown"]):not([accept=".zip"])');
+      if (attachInput) attachInput.click();
+    };
+    document.addEventListener('wocus-pick-file', handlePickFile);
     return () => {
       document.removeEventListener('keydown', handleKeydown)
       document.removeEventListener('keydown', handleTyping)
@@ -881,10 +882,7 @@ let font = $derived(FONTS[fontIndex])
       clearTimeout(chromeTimer)
       document.removeEventListener('wocus-create-page', handleCreatePage)
       document.removeEventListener('wocus-navigate-page', handleNavigateToPage)
-      document.removeEventListener('wocus-pick-file', (e) => {
-        if (e.detail?.accept?.startsWith('image/')) attachFileInput?.click()
-        else attachFileInput?.click()
-      })
+      document.removeEventListener('wocus-pick-file', handlePickFile)
     }
   })
 </script>
@@ -968,7 +966,7 @@ let font = $derived(FONTS[fontIndex])
         <button class="icon-btn" onclick={exportPortable} title="Export portable (with attachments)" data-tip="Export portable (with attachments)">
           <i class="fa-solid fa-box-archive"></i>
         </button>
-        <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="display:none" />
+        <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="position:absolute;left:-9999px" />
         <button class="icon-btn" onclick={() => portableInput?.click()} title="Import portable (.wocus.zip)" data-tip="Import portable (.wocus.zip)">
           <i class="fa-solid fa-box-open"></i>
         </button>
@@ -979,15 +977,15 @@ let font = $derived(FONTS[fontIndex])
           <i class="fa-solid fa-expand"></i>
         </button>
       </div>
-      <input type="file" accept=".md,.markdown" bind:this={fileInput} onchange={handleFileImport} style="display:none" />
-      <input type="file" bind:this={attachFileInput} onchange={attachFile} style="display:none" />
-      <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="display:none" />
+      {/if}
+      <input type="file" accept=".md,.markdown" bind:this={fileInput} onchange={handleFileImport} style="position:absolute;left:-9999px" />
+      <input type="file" bind:this={attachFileInput} onchange={attachFile} style="position:absolute;left:-9999px" />
+      <input type="file" accept=".zip" bind:this={portableInput} onchange={importPortable} style="position:absolute;left:-9999px" />
       {#if showTemplateMenu}
         <div class="template-save-popup">
           <input type="text" bind:value={templateName} placeholder="Template name..." onkeydown={(e) => e.key === 'Enter' && saveTemplate()} />
           <button class="icon-btn" onclick={saveTemplate} title="Save"><i class="fa-solid fa-check"></i></button>
         </div>
-      {/if}
       {/if}
 
      {#if !uiHidden && searchOpen}
@@ -1185,205 +1183,11 @@ let font = $derived(FONTS[fontIndex])
   </div>
 {/if}
 
+
 <style>
-  .loading {
-    display: flex; align-items: center; justify-content: center;
-    height: 100vh; color: var(--muted); font-family: 'Roboto Mono', monospace;
-  }
-  .app-shell {
-    height: 100vh; height: 100dvh; overflow-y: scroll;
-    background: var(--bg); color: var(--fg);
-    transition: background 0.3s, color 0.3s, padding-left 0.25s ease;
-    padding: 50px 80px;
-    font-family: 'Roboto Mono', monospace;
-  }
-  .app-shell.font-serif { font-family: 'Roboto Slab', Georgia, serif; }
-  .app-shell.font-sans { font-family: Roboto, Arial, Helvetica, sans-serif; }
-  .app-shell.sidebar-open { padding-left: 340px; }
-  .main-content { max-width: 800px; margin: auto; line-height: 1.8; font-size: 16px; }
-  .editor-wrap { min-height: 80vh; }
+  .editor-hidden { display: none; }
 
-  .error-toast {
-    position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 8px;
-    padding: 10px 16px; background: var(--error-bg);
-    border: 1px solid var(--error-color); border-radius: 8px;
-    font-size: 0.85em; color: var(--error-color); z-index: 100;
-    max-width: 500px;
-  }
-  .dismiss { background: none; border: none; cursor: pointer; color: inherit; font-size: 1em; padding: 2px; }
-
-.icon-btn {
-    display: flex; align-items: center; justify-content: center;
-    width: 32px; height: 32px; padding: 0;
-    border: none; background: none; cursor: pointer;
-    color: var(--muted); transition: color 0.15s, opacity 0.3s;
-    font-size: 16px;
-    position: relative;
-}
-.icon-btn:hover { color: var(--fg); }
-.icon-btn:disabled { opacity: 0.25; cursor: default; }
-.icon-btn i { pointer-events: none; }
-.icon-btn[data-tip]:hover::after {
-    content: attr(data-tip);
-    position: absolute; right: 40px; top: 50%;
-    transform: translateY(-50%);
-    background: var(--surface); border: 1px solid var(--border);
-    color: var(--fg); padding: 4px 10px; border-radius: 6px;
-    font-size: 0.72em; font-family: 'Roboto Mono', monospace;
-    white-space: nowrap; z-index: 100; pointer-events: none;
-    box-shadow: 0 2px 12px rgba(0,0,0,0.12);
-}
-
-
-.icons-top {
-    position: fixed;
-    top: 16px;
-    right: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    z-index: 50;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    opacity: 1;
-    transform: translateY(0);
-}
-
-.icons-bottom-right {
-    position: fixed;
-    bottom: 16px;
-    right: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    z-index: 50;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    opacity: 1;
-    transform: translateY(0);
-}
-
-.word-count {
-    position: fixed;
-    bottom: 16px;
-    left: 16px;
-    font-size: 0.75em;
-    color: var(--muted);
-    z-index: 50;
-    font-family: 'Roboto Mono', monospace;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    opacity: 1;
-    transform: translateY(0);
-}
-
-.search-bar {
-    position: fixed;
-    top: 16px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    z-index: 60;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    opacity: 1;
-}
-.search-bar input {
-    border: none; background: none; outline: none;
-    color: var(--fg); font-size: 0.85em; width: 180px;
-    font-family: inherit;
-}
-.search-count { font-size: 0.75em; color: var(--muted); white-space: nowrap; }
-.search-count.no-matches { color: var(--error-color); }
-.search-nav, .search-close {
-    background: none; border: none; cursor: pointer;
-    color: var(--muted); padding: 2px 4px; font-size: 0.85em;
-}
-.search-nav:hover, .search-close:hover { color: var(--fg); }
-.search-nav:disabled { opacity: 0.25; cursor: default; }
-
-.global-search-results {
-    position: fixed; top: 48px; right: 80px; width: 340px;
-    max-height: 300px; overflow-y: auto;
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.12);
-    z-index: 200; padding: 4px;
-}
-.global-search-item {
-    display: flex; align-items: center; gap: 8px;
-    width: 100%; padding: 6px 8px; border: none; background: none;
-    border-radius: 5px; cursor: pointer; text-align: left;
-    font-family: inherit; transition: background 0.1s;
-}
-.global-search-item:hover { background: var(--hover); }
-.global-search-item .gs-icon { font-size: 0.9em; flex-shrink: 0; }
-.global-search-item .gs-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.global-search-item .gs-title { font-size: 0.8em; font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
-.global-search-item .gs-snippet { font-size: 0.7em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.global-search-item .gs-snippet.gs-title-only { font-style: italic; }
-
-.voice-indicator {
-    position: fixed;
-    bottom: 48px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    z-index: 60;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    opacity: 1;
-}
-.voice-interim { font-size: 0.8em; color: var(--muted); font-style: italic; }
-.voice-hint { font-size: 0.8em; color: var(--accent); }
-
-.template-save-popup {
-    position: fixed;
-    top: 16px;
-    right: 56px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    z-index: 55;
-}
-.tags-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 12px;
-  }
-  .tag {
-    display: inline-block;
-    padding: 3px 10px;
-    background: var(--accent);
-    color: #fff;
-    font-size: 0.75em;
-    border-radius: 100px;
-    font-weight: 500;
-  }
-
-  .template-save-popup input {
-    border: none; background: none; outline: none;
-    color: var(--fg); font-size: 0.85em; width: 160px;
-    font-family: inherit;
-}
-
-
-
-.editor-hidden { display: none; }
-
-.markdown-preview {
+  .markdown-preview {
     width: 100%;
     min-height: 70vh;
     padding: 1rem;
@@ -1392,55 +1196,55 @@ let font = $derived(FONTS[fontIndex])
     font-size: 1em;
     line-height: 1.8;
     outline: none;
-}
-:global(.markdown-preview) h1 { font-size: 2em; font-weight: 700; margin: 1.2em 0 0.5em; }
-:global(.markdown-preview) h2 { font-size: 1.5em; font-weight: 600; margin: 1em 0 0.4em; }
-:global(.markdown-preview) h3 { font-size: 1.2em; font-weight: 600; margin: 0.8em 0 0.3em; }
-:global(.markdown-preview) p { margin: 0.5em 0; }
-:global(.markdown-preview) ul, :global(.markdown-preview) ol { padding-left: 1.5em; }
-:global(.markdown-preview) pre {
-    background: var(--code-bg); border-radius: 4px;
+  }
+  :global(.markdown-preview) h1 { font-size: 2em; font-weight: 700; margin: 1.2em 0 0.5em; }
+  :global(.markdown-preview) h2 { font-size: 1.5em; font-weight: 600; margin: 1em 0 0.4em; }
+  :global(.markdown-preview) h3 { font-size: 1.2em; font-weight: 600; margin: 0.8em 0 0.3em; }
+  :global(.markdown-preview) p { margin: 0.5em 0; }
+  :global(.markdown-preview) ul, :global(.markdown-preview) ol { padding-left: 1.5em; }
+  :global(.markdown-preview) pre {
+    background: var(--code-bg); border-radius: var(--radius-sm);
     padding: 1em; overflow-x: auto; margin: 0.5em 0;
-}
-:global(.markdown-preview) code { font-size: 0.9em; }
-:global(.markdown-preview) blockquote {
+  }
+  :global(.markdown-preview) code { font-size: 0.9em; }
+  :global(.markdown-preview) blockquote {
     border-left: 3px solid var(--accent); padding-left: 1em; margin: 0.5em 0; color: var(--muted);
-}
-:global(.markdown-preview) hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0; }
-:global(.markdown-preview) a { color: var(--accent); text-decoration: underline; }
+  }
+  :global(.markdown-preview) hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0; }
+  :global(.markdown-preview) a { color: var(--accent); text-decoration: underline; }
 
-:global(.ui-hidden) .icons-top,
-:global(.ui-hidden) .icons-bottom-right,
-:global(.ui-hidden) .search-bar,
-:global(.ui-hidden) .voice-indicator,
-:global(.ui-hidden) .word-count {
+  :global(.ui-hidden) .icons-top,
+  :global(.ui-hidden) .icons-bottom-right,
+  :global(.ui-hidden) .search-bar,
+  :global(.ui-hidden) .voice-indicator,
+  :global(.ui-hidden) .word-count {
     opacity: 0;
     transform: translateY(-10px);
     pointer-events: none;
-}
-
-@media (hover: none) {
-  .icon-btn[data-tip]:hover::after { display: none; }
-}
-
-@media (max-width: 768px) {
-  .app-shell { padding: 64px 16px 72px; }
-  .app-shell.sidebar-open { padding-left: 16px; }
-  .main-content { font-size: 17px; line-height: 1.7; }
-  .icons-top {
-    top: 0; left: 56px; right: 0; height: 48px;
-    flex-direction: row; align-items: center; gap: 2px;
-    overflow-x: auto; padding: 0 8px;
-    background: var(--bg); scrollbar-width: none;
   }
-  .icons-top::-webkit-scrollbar { display: none; }
-  .icons-top :global(.icon-btn) { flex-shrink: 0; width: 40px; height: 40px; }
-  .icons-bottom-right { bottom: 84px; right: 12px; flex-direction: row; }
-  .word-count { left: 12px; bottom: 12px; }
-  .search-bar { top: 56px; width: calc(100vw - 24px); }
-  .search-bar input { flex: 1; min-width: 0; }
-  .global-search-results { max-width: calc(100vw - 24px); }
-  .template-save-popup { top: 56px; right: 12px; }
-  .voice-indicator { max-width: calc(100vw - 24px); }
-}
+
+  @media (hover: none) {
+    .icon-btn[data-tip]:hover::after { display: none; }
+  }
+
+  @media (max-width: 768px) {
+    .app-shell { padding: 64px 16px 72px; }
+    .app-shell.sidebar-open { padding-left: 16px; }
+    .main-content { font-size: 17px; line-height: 1.7; }
+    .icons-top {
+      top: 0; left: 56px; right: 0; height: 48px;
+      flex-direction: row; align-items: center; gap: 2px;
+      overflow-x: auto; padding: 0 8px;
+      background: var(--bg); scrollbar-width: none;
+    }
+    .icons-top::-webkit-scrollbar { display: none; }
+    .icons-top :global(.icon-btn) { flex-shrink: 0; width: 40px; height: 40px; }
+    .icons-bottom-right { bottom: 84px; right: 12px; flex-direction: row; }
+    .word-count { left: 12px; bottom: 12px; }
+    .search-bar { top: 56px; width: calc(100vw - 24px); }
+    .search-bar input { flex: 1; min-width: 0; }
+    .global-search-results { max-width: calc(100vw - 24px); }
+    .template-save-popup { top: 56px; right: 12px; }
+    .voice-indicator { max-width: calc(100vw - 24px); }
+  }
 </style>

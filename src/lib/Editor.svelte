@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { Editor } from '@tiptap/core'
+  import { TextSelection } from '@tiptap/pm/state'
   import StarterKit from '@tiptap/starter-kit'
   import Placeholder from '@tiptap/extension-placeholder'
   import TaskList from '@tiptap/extension-task-list'
@@ -17,6 +18,132 @@
 
   let el
   let editor
+
+  /* ------------------------------------------------------------------ */
+  /*  Paste: Excel / HTML tables -> TipTap table nodes                  */
+  /* ------------------------------------------------------------------ */
+  function htmlTableToTipTap(tableEl) {
+    const rows = Array.from(tableEl.querySelectorAll('tr'))
+    if (!rows.length) return null
+    const hasThead = !!tableEl.querySelector('thead')
+    const content = []
+    rows.forEach((row, ri) => {
+      const isHeaderRow = ri === 0 && (hasThead || row.querySelectorAll('th').length > 0)
+      const cells = Array.from(row.querySelectorAll(isHeaderRow ? 'th' : 'th,td'))
+      if (!cells.length) return
+      const cellNodes = cells.map((cell) => {
+        const text = (cell.textContent || '').trim()
+        const cellContent = [{ type: 'paragraph', content: [{ type: 'text', text }] }]
+        const attrs = {}
+        const cs = cell.getAttribute('colspan')
+        if (cs) attrs.colspan = parseInt(cs, 10)
+        const rs = cell.getAttribute('rowspan')
+        if (rs) attrs.rowspan = parseInt(rs, 10)
+        return {
+          type: isHeaderRow ? 'tableHeader' : 'tableCell',
+          attrs,
+          content: cellContent,
+        }
+      })
+      content.push({ type: 'tableRow', content: cellNodes })
+    })
+    return { type: 'table', content }
+  }
+
+  function handlePasteTable(event, tipTap) {
+    const dt = event.clipboardData
+    if (!dt) return false
+    const html = dt.getData('text/html')
+    if (!html || !/<table/i.test(html)) return false
+    const tmp = document.createElement('div')
+    tmp.innerHTML = html
+    const table = tmp.querySelector('table')
+    if (!table) return false
+    const json = htmlTableToTipTap(table)
+    if (!json) return false
+    event.preventDefault()
+    tipTap.chain().focus().insertContent(json).run()
+    return true
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*  Table toolbar: add / remove rows & columns                        */
+  /* ------------------------------------------------------------------ */
+  let tableToolbar = null
+
+  function selectCellPos(view, cell) {
+    const pos = view.posAtDOM(cell, 0)
+    if (pos === null) return null
+    const resolved = view.state.doc.resolve(pos)
+    return TextSelection.near(view.state.doc, resolved.pos)
+  }
+
+  function showTableToolbar(view, cell, tipTap) {
+    hideTableToolbar()
+    const rect = cell.getBoundingClientRect()
+    const bar = document.createElement('div')
+    bar.className = 'table-toolbar'
+    bar.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top - 42}px;z-index:140;display:flex;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px;box-shadow:var(--shadow-lg);font-family:var(--font-sans);font-size:12px;`
+    const btn = (label, cmd, title) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.textContent = label
+      b.title = title
+      b.className = 'table-toolbar-btn'
+      b.style.cssText = `border:1px solid var(--border);background:var(--surface-hover);color:var(--fg);border-radius:4px;padding:2px 8px;cursor:pointer;font:inherit;font-size:11.5px;`
+      b.onmouseenter = () => { b.style.background = 'var(--hover)'; b.style.borderColor = 'var(--accent)' }
+      b.onmouseleave = () => { b.style.background = 'var(--surface-hover)'; b.style.borderColor = 'var(--border)' }
+      b.onclick = (e) => {
+        e.preventDefault(); e.stopPropagation()
+        // place selection inside the clicked cell so cell commands apply
+        view.dispatch(view.state.tr.setSelection(selectCellPos(view, cell) || TextSelection.near(view.state.doc, view.state.selection.$from.pos)).scrollIntoView())
+        view.focus()
+        const ok = tipTap.commands[cmd]()
+        if (!ok) return
+        // reposition toolbar on the (possibly shifted) cell
+        if (cell.isConnected) { showTableToolbar(view, cell, tipTap) } else { hideTableToolbar() }
+      }
+      bar.appendChild(b)
+    }
+    btn('↑ Row', 'addRowBefore', 'Insert row above')
+    btn('↓ Row', 'addRowAfter', 'Insert row below')
+    btn('← Col', 'addColumnBefore', 'Insert column left')
+    btn('→ Col', 'addColumnAfter', 'Insert column right')
+    btn('− Row', 'deleteRow', 'Delete row')
+    btn('− Col', 'deleteColumn', 'Delete column')
+    btn('✕ Table', 'deleteTable', 'Delete table')
+    const headerBtn = document.createElement('button')
+    headerBtn.type = 'button'
+    headerBtn.textContent = '⊕ Header'
+    headerBtn.title = 'Toggle header row'
+    headerBtn.className = 'table-toolbar-btn'
+    headerBtn.style.cssText = `border:1px solid var(--border);background:var(--surface-hover);color:var(--fg);border-radius:4px;padding:2px 8px;cursor:pointer;font:inherit;font-size:11.5px;`
+    headerBtn.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation()
+      view.dispatch(view.state.tr.setSelection(selectCellPos(view, cell) || TextSelection.near(view.state.doc, view.state.selection.$from.pos)).scrollIntoView())
+      view.focus()
+      tipTap.commands.toggleHeaderRow()
+      if (cell.isConnected) { showTableToolbar(view, cell, tipTap) } else { hideTableToolbar() }
+    }
+    bar.appendChild(headerBtn)
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.textContent = '✕'
+    close.title = 'Close'
+    close.style.cssText = `border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:4px;padding:2px 6px;cursor:pointer;font:inherit;font-size:11.5px;margin-left:6px;`
+    close.onclick = (e) => { e.preventDefault(); e.stopPropagation(); hideTableToolbar() }
+    bar.appendChild(close)
+    document.body.appendChild(bar)
+    tableToolbar = bar
+  }
+
+  function hideTableToolbar() {
+    if (tableToolbar) { tableToolbar.remove(); tableToolbar = null }
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    if (tableToolbar && !tableToolbar.contains(e.target)) hideTableToolbar()
+  })
 
   onMount(() => {
     const tipTap = new Editor({
@@ -44,7 +171,19 @@
         TableCell,
       ],
       editorProps: {
+        handleKeyDown(view, event) {
+          // Typing sounds only — slash commands are owned by SlashCommandExtension
+          if (event.repeat) return false
+          if (event.ctrlKey || event.metaKey || event.altKey) return false
+          const key = event.key
+          if (key === 'Enter') playKeySound('enter')
+          else if (key === 'Backspace') playKeySound('backspace')
+          else if (key === ' ' || key === 'Spacebar') playKeySound('space')
+          else if (key.length === 1) playKeySound('letter')
+          return false
+        },
         handlePaste(_view, event) {
+          if (handlePasteTable(event, tipTap)) return true
           return handleFilesTransfer(event, tipTap, {
             noteId,
             createFile: createFileFn,
@@ -57,15 +196,12 @@
           })
         },
         handleDOMEvents: {
-          keydown: (_view, event) => {
-            if (event.repeat) return false
-            if (event.ctrlKey || event.metaKey || event.altKey) return false
-            const key = event.key
-            if (key === 'Enter') playKeySound('enter')
-            else if (key === 'Backspace') playKeySound('backspace')
-            else if (key === ' ' || key === 'Spacebar') playKeySound('space')
-            else if (key.length === 1) playKeySound('letter')
-            return false
+          mousedown: (view, event) => {
+            const cell = event.target.closest('td, th')
+            if (cell) {
+              // Defer toolbar reveal so ProseMirror first moves the cursor into the cell
+              requestAnimationFrame(() => showTableToolbar(view, cell, tipTap))
+            }
           },
           click: (view, event) => {
             const summary = event.target.closest('summary')
@@ -161,7 +297,7 @@
   .editor :global(.ProseMirror ul) { padding-left: 1.5em; }
   .editor :global(.ProseMirror ol) { padding-left: 1.5em; }
   .editor :global(.ProseMirror pre) {
-    background: var(--code-bg); border-radius: 4px;
+    background: var(--code-bg); border-radius: var(--radius-sm);
     padding: 1em; overflow-x: auto; margin: 0.5em 0;
   }
   .editor :global(.ProseMirror code) { font-size: 0.9em; }
@@ -185,38 +321,50 @@
   .editor :global(details[open] > summary::before) { transform: rotate(90deg); }
   .editor :global(.ProseMirror details > div) { padding-left: 1em; }
 
-  /* Tables (Notion-like) */
+  /* Tables — Excel-like */
   .editor :global(.ProseMirror table) {
     border-collapse: collapse;
     table-layout: fixed;
     width: 100%;
-    margin: 0.8em 0;
+    margin: 0.9em 0;
+    border: 1px solid var(--table-border);
+    border-radius: var(--radius-sm);
     overflow: hidden;
+    background: var(--table-cell-bg);
   }
+  .editor :global(.ProseMirror table [contenteditable="false"]) { pointer-events: none; }
   .editor :global(.ProseMirror th),
   .editor :global(.ProseMirror td) {
-    border: 1px solid var(--border);
-    padding: 6px 10px;
+    border: 1px solid var(--table-border);
+    padding: 7px 10px;
     vertical-align: top;
     position: relative;
-    min-width: 60px;
+    min-width: 70px;
+    font-size: 0.92em;
+    color: var(--ink);
   }
   .editor :global(.ProseMirror th) {
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    background: var(--table-header-bg);
     font-weight: 700;
     text-align: left;
+    color: var(--fg);
+    border-bottom: 2px solid var(--accent);
   }
+  .editor :global(.ProseMirror tr:nth-child(even) td) { background: var(--table-row-hover); }
   .editor :global(.ProseMirror tr.selectedCell),
-  .editor :global(.ProseMirror .selectedCell:after) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .editor :global(.ProseMirror .selectedCell:after) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .editor :global(.ProseMirror .selectedCell:after) {
     content: ''; position: absolute; inset: 0; pointer-events: none;
   }
   .editor :global(.ProseMirror table p) { margin: 0; }
-  .editor :global(.ProseMirror .tableWrapper) { overflow-x: auto; margin: 0.8em 0; }
+  .editor :global(.ProseMirror .tableWrapper) { overflow-x: auto; margin: 0.9em 0; }
   .editor :global(.ProseMirror .column-resize-handle) {
     position: absolute; right: -2px; top: 0; bottom: 0; width: 4px;
     background: var(--accent); pointer-events: none;
   }
+
+  /* Table toolbar (add/remove rows & columns) */
+  :global(.table-toolbar-btn:hover) { background: var(--accent-bg); color: var(--accent-hover); border-color: var(--accent); }
 
   .editor :global(a[href^="page://"]) {
     display: inline-flex; align-items: center; gap: 4px;
@@ -234,10 +382,7 @@
   :global(.slash-item) {
     display: flex; align-items: center; gap: 8px; width: 100%;
     padding: 6px 8px; border: none; background: none; cursor: pointer;
-    border-radius: 4px; color: var(--fg); text-align: left;
+    border-radius: 6px; color: var(--fg); text-align: left; font-family: var(--font-sans); font-size: 13px;
   }
-  :global(.slash-item:hover), :global(.slash-item.slash-selected) { background: var(--hover); }
-  :global(.slash-icon) {
-    width: 22px; text-align: center; font-size: 12px; opacity: 0.6;
-  }
+  :global(.slash-item:hover), :global(.slash-item.slash-selected) { background: var(--hover); color: var(--fg); }
 </style>
