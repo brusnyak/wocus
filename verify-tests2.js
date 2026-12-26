@@ -420,7 +420,7 @@ async function runTests() {
   assert(tsvSeg[0].content.length === 3, 'Paste TSV: 3 rows')
   assert(tsvSeg[0].content[2].content[0].content[0].content[0].text === 'Bob', 'Paste TSV: cell text')
 
-  const mixedSeg = plainTextToSegments('Intro line\n| A | B |\n| - | - |\n| 1 | 2 |\nOutro\n')
+  const mixedSeg = plainTextToSegments('Intro line\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nOutro\n')
   assert(mixedSeg !== null && mixedSeg.length === 3, 'Paste mixed: para + table + para')
   assert(mixedSeg[0].type === 'paragraph' && mixedSeg[1].type === 'table' && mixedSeg[2].type === 'paragraph',
     'Paste mixed: segment order preserved')
@@ -428,6 +428,28 @@ async function runTests() {
   assert(plainTextToSegments('just some words\nsecond line\n') === null, 'Paste plain: no table -> null (default paste)')
   assert(plainTextToSegments('single line, no newline') === null, 'Paste single-line: null')
   assert(plainTextToSegments('') === null, 'Paste empty: null')
+
+  // GFM spec: leading/trailing pipes optional
+  const gfmSeg = plainTextToSegments('When | Do\n--- | ---\nNow | Exam first\n')
+  assert(gfmSeg !== null && gfmSeg[0].type === 'table', 'Paste GFM no-leading-pipe: table detected')
+  assert(gfmSeg[0].content[0].content[0].content[0].content[0].text === 'When', 'Paste GFM: header cell')
+
+  // Hard-wrapped cell continuation line joins the last cell
+  const contSeg = plainTextToSegments('| A | B |\n| --- | --- |\n| 1 | Exam first. No new\nskills or rewrites. |\n')
+  assert(contSeg !== null, 'Paste continuation: table detected')
+  const contText = contSeg[0].content[1].content[1].content[0].content[0].text
+  assert(contText.includes('Exam first') && contText.includes('skills or rewrites'), 'Paste continuation: wrapped cell joined')
+
+  // Unicode box-drawing table
+  const boxSeg = plainTextToSegments('┌──────┬────────┐\n│ When │ Do     │\n├──────┼────────┤\n│ Now  │ Exam   │\n└──────┴────────┘\n')
+  assert(boxSeg !== null && boxSeg[0].type === 'table', 'Paste box-drawing: table detected')
+  assert(boxSeg[0].content.length === 2, 'Paste box-drawing: header + 1 row (borders dropped)')
+  assert(boxSeg[0].content[0].content[0].type === 'tableHeader', 'Paste box-drawing: first row header')
+  assert(boxSeg[0].content[1].content[1].content[0].content[0].text === 'Exam', 'Paste box-drawing: cell text')
+
+  // ASCII +---+ table
+  const asciiSeg = plainTextToSegments('+------+--------+\n| When | Do     |\n+------+--------+\n| Now  | Exam   |\n+------+--------+\n')
+  assert(asciiSeg !== null && asciiSeg[0].type === 'table', 'Paste ASCII table: detected')
 
   // Summary
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)

@@ -24,8 +24,8 @@ When AI is enabled, the browser sends selected note content directly to the user
 | Local-first notes | Stores notes, settings, and templates in IndexedDB. |
 | Distraction-free editor | TipTap editor with autosave, keyboard shortcuts, themes, and fullscreen mode. |
 | Slash commands | Supports headings, dividers, toggles, todos, lists, code blocks, links, images, and rich text editing. |
-| Excel-like tables | `/table` opens a grid picker to insert any size (not hardcoded). Paste tables in any common form — Excel/Sheets rich copy (HTML), TSV, or markdown table text — and they become real table nodes; a cell toolbar adds/removes rows & columns, merges/splits cells, toggles headers. `Tab` moves between cells, `Enter` in the last cell (or `Tab` there) starts a new row. |
-| Images & files | Paste/drop or attach: inline preview (click to open full-size), Open and Download buttons pull the original file back out. Large files live in IndexedDB with a lazy "Load" button so the note stays light. |
+| Excel-like tables | `/table` opens a grid picker to insert any size (not hardcoded). Paste tables in any common form — Excel/Sheets rich copy (HTML), TSV, markdown (pipes optional per GFM), or unicode box-drawing/ASCII tables — and they become real table nodes, surrounding text preserved; a cell toolbar adds/removes rows & columns, merges/splits cells, toggles headers. `Tab` moves between cells, `Enter` in the last cell (or `Tab` there) starts a new row. |
+| Images & files | Paste/drop or attach: inline preview; **Open image** views full-screen in-app (lightbox, Esc/backdrop closes), **Download** saves the original file. Large files live in IndexedDB with a lazy "Load" button so the note stays light. |
 | Readable by default | Centered narrow column, 19px default text, `A−`/`A+` toolbar buttons to resize (persisted across reloads). |
 | Durable by design | Autosave (400ms) with a flush on close/navigate and a visible save indicator, IndexedDB storage, `.wocus.zip` portable export/import, installable PWA (service worker + manifest) so it works offline after the first visit. |
 | Keyboard-first | `?` opens a shortcut cheat sheet; every action has a shortcut. |
@@ -160,7 +160,9 @@ npm run test:e2e  # Playwright browser suite: real paste flavors, table keys,
                   # image open/download, font-size persistence, reload (tests/e2e/)
 ```
 
-The E2E suite boots its own dev server and drives headless Chromium; screenshots land in `tests/e2e/shots/`.
+The E2E suite boots its own dev server and drives headless Chromium; screenshots land in `tests/e2e/shots/` (gitignored).
+
+Development process — reproduce-first in a real browser, paste-flavor matrix, PM pitfalls, gate rules: see [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
 ## Deployment
 

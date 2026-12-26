@@ -169,6 +169,53 @@ def main():
         st = table_stats(page)
         check("paste plain text: no phantom table", st["tables"] == 0, str(st))
 
+        # --- paste: GFM table WITHOUT leading pipes, embedded in a big doc ---
+        clear_editor(page)
+        gfm = ("Roadmap intro paragraph here.\n\n"
+               "When | Do\n"
+               "--- | ---\n"
+               "Now to 10 Jan | Exam first. No new skills, hooks, plugins or rewrites; fix only what blocks you.\n"
+               "11 to 26 Jan | PSS points review and exam, then DK2.\n\n"
+               "Closing paragraph after the table.\n")
+        paste(page, {"text/plain": gfm})
+        st = table_stats(page)
+        page.screenshot(path=str(SHOTS / "02b-paste-gfm-mixed.png"))
+        check("paste GFM (no leading pipes) in mixed doc -> table", st["tables"] >= 1 and st["rows"] >= 3, str(st))
+        mixed_ok = page.evaluate(
+            "() => { const t = document.querySelector('.ProseMirror').textContent; "
+            "return t.includes('Roadmap intro') && t.includes('Closing paragraph'); }")
+        check("paste mixed doc: surrounding paragraphs preserved", mixed_ok)
+
+        # --- paste: unicode box-drawing table (owner screenshot) ---
+        clear_editor(page)
+        box = ("┌──────────────┬────────────────────────────────────────┐\n"
+               "│ When         │ Do                                     │\n"
+               "├──────────────┼────────────────────────────────────────┤\n"
+               "│ Now to 10 Jan│ Exam first. No new skills or rewrites. │\n"
+               "│ 11 to 26 Jan │ PSS points review and exam, then DK2.  │\n"
+               "└──────────────┴────────────────────────────────────────┘\n")
+        paste(page, {"text/plain": box})
+        st = table_stats(page)
+        page.screenshot(path=str(SHOTS / "02c-paste-boxdrawing.png"))
+        check("paste box-drawing table -> real table node", st["tables"] >= 1 and st["rows"] >= 3, str(st))
+        box_ok = page.evaluate(
+            "() => document.querySelector('.ProseMirror').textContent.includes('Exam first') "
+            "&& !document.querySelector('.ProseMirror').textContent.includes('┌')")
+        check("box-drawing: cell text kept, border chars gone", box_ok)
+
+        # --- paste: mixed HTML document (para + table + para) ---
+        clear_editor(page)
+        paste(page, {"text/html": "<html><body><p>Intro para text</p>"
+                                  "<table><tr><th>H1</th><th>H2</th></tr><tr><td>A</td><td>B</td></tr></table>"
+                                  "<p>Outro para text</p></body></html>"})
+        st = table_stats(page)
+        page.screenshot(path=str(SHOTS / "02d-paste-html-mixed.png"))
+        html_mixed_ok = page.evaluate(
+            "() => { const t = document.querySelector('.ProseMirror').textContent; "
+            "return t.includes('Intro para') && t.includes('Outro para'); }")
+        check("paste mixed HTML: table present", st["tables"] >= 1 and st["rows"] == 2, str(st))
+        check("paste mixed HTML: surrounding paras preserved", html_mixed_ok)
+
         # --- slash /table grid picker -> arbitrary size ---
         clear_editor(page)
         page.keyboard.press("/")  # keydown path (type() bypasses PM handleKeyDown)
@@ -244,9 +291,14 @@ def main():
             open_btn = page.locator(".wocus-file-card button", has_text="Open")
         if open_btn.count() > 0:
             open_btn.first.click()
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(800)
         page.screenshot(path=str(SHOTS / "10-image-open.png"))
-        check("Open image opens a new page", opened["popup"])
+        check("Open image shows in-app lightbox (not a new tab/download)",
+              page.locator(".wocus-lightbox").count() == 1 and not opened["popup"])
+        if page.locator(".wocus-lightbox").count() == 1:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            check("lightbox closes on Escape", page.locator(".wocus-lightbox").count() == 0)
 
         dl_btn = page.locator(".wocus-file-card button", has_text="Download")
         downloaded = {}

@@ -33,11 +33,20 @@
         tmp.innerHTML = html
         const table = tmp.querySelector('table')
         if (table) {
-          const json = htmlTableToTipTap(table)
-          if (json) {
-            event.preventDefault()
-            tipTap.chain().focus().insertContent(json).run()
-            return true
+          // Only intercept a BARE table (Excel/Sheets cell-range copy). Mixed
+          // documents go through ProseMirror's own clipboard parser, which
+          // parses tables via the schema and preserves surrounding content
+          // (prosemirror-view clipboard.ts parseFromClipboard).
+          const outside = tmp.cloneNode(true)
+          outside.querySelector('table')?.remove()
+          const outsideText = (outside.textContent || '').trim()
+          if (!outsideText) {
+            const json = htmlTableToTipTap(table)
+            if (json) {
+              event.preventDefault()
+              tipTap.chain().focus().insertContent(json).run()
+              return true
+            }
           }
         }
       }

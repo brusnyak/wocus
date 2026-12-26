@@ -89,6 +89,40 @@ function openInNewTab(url) {
   }
 }
 
+/* Full-screen in-app image viewer. "Open image" must VIEW, not download or
+ * spawn a tab competing with the Download button (owner feedback). */
+function showLightbox(url, name) {
+  document.querySelector('.wocus-lightbox')?.remove()
+  const overlay = document.createElement('div')
+  overlay.className = 'wocus-lightbox'
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:400;background:rgba(0,0,0,0.88);display:flex;align-items:center;justify-content:center;cursor:zoom-out;'
+  const img = document.createElement('img')
+  img.src = url
+  img.alt = name || ''
+  img.style.cssText = 'max-width:92vw;max-height:92vh;object-fit:contain;border-radius:6px;'
+  overlay.appendChild(img)
+  if (name) {
+    const caption = document.createElement('div')
+    caption.textContent = name
+    caption.style.cssText = 'position:absolute;left:0;right:0;bottom:18px;text-align:center;color:#fff;font-size:13px;font-family:system-ui,sans-serif;pointer-events:none;'
+    overlay.appendChild(caption)
+  }
+  const closeBtn = document.createElement('button')
+  closeBtn.type = 'button'
+  closeBtn.textContent = '✕'
+  closeBtn.title = 'Close (Esc)'
+  closeBtn.style.cssText = 'position:absolute;top:14px;right:16px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.35);color:#fff;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:14px;'
+  overlay.appendChild(closeBtn)
+  const close = () => {
+    overlay.remove()
+    document.removeEventListener('keydown', onKey)
+  }
+  const onKey = (e) => { if (e.key === 'Escape') close() }
+  overlay.addEventListener('click', close)
+  document.addEventListener('keydown', onKey)
+  document.body.appendChild(overlay)
+}
+
 export const FileNode = Node.create({
   name: 'fileBlock',
   group: 'block',
@@ -195,7 +229,7 @@ export const FileNode = Node.create({
           const img = document.createElement('img')
           img.src = currentUrl
           img.alt = name
-          img.onclick = (e) => { e.stopPropagation(); openInNewTab(currentUrl) }
+          img.onclick = (e) => { e.stopPropagation(); showLightbox(currentUrl, name) }
           wrap.appendChild(img)
         }
 
@@ -256,7 +290,8 @@ export const FileNode = Node.create({
             if (!url.startsWith('data:') && fileId) {
               try { url = await resolveBlobUrl(fileId) } catch {}
             }
-            openInNewTab(url)
+            if (isImage) showLightbox(url, name)
+            else openInNewTab(url)
           }
           actions.appendChild(openBtn)
 
